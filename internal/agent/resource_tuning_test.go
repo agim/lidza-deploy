@@ -951,3 +951,34 @@ func TestTuningPeakTotalSumsOneCluster(t *testing.T) {
 		t.Fatalf("got %d, want 80", got)
 	}
 }
+
+// The native ClickHouse server's file always carries a ratio of 1 beside a
+// cap in bytes, so an applied cap must not be listed as a change forever.
+func TestTuningViewTreatsAnAppliedNativeClickHouseCapAsApplied(t *testing.T) {
+	obs := tuningObservation{Host: TuningHost{CPUs: 4, MemoryMiB: 15926, DiskGiB: 500}, ClickHouseUsers: []string{"app_shop"}}
+	target := planTuning(tuningObservation{Host: obs.Host, ClickHouseUsers: obs.ClickHouseUsers, NativeCH: &tuningCHObs{ID: "host", Ratio: 1, Users: []string{"app_shop"}, Query: map[string]int{}}}, TuningOverrides{}, nil, nil)
+	if len(target.ClickHouse) != 1 || target.ClickHouse[0].ServerMiB <= 0 {
+		t.Fatalf("no native ClickHouse target: %+v", target.ClickHouse)
+	}
+	want := target.ClickHouse[0]
+	host := func(view ResourceTuningView) []TuningChange {
+		var out []TuningChange
+		for _, c := range view.Changes {
+			if c.Resource == "clickhouse host" {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	// Applied: the file's cap is the target, its ratio still 1.
+	obs.NativeCH = &tuningCHObs{ID: "host", Ratio: 1, ServerMiB: want.ServerMiB, Users: []string{"app_shop"}, Query: map[string]int{"app_shop": want.QueryMemoryMiB}}
+	view := planTuning(obs, TuningOverrides{}, nil, nil)
+	if changes := host(view); len(changes) != 0 || view.ClickHouse[0].CurrentRatio != want.TargetRatio {
+		t.Fatalf("an applied cap is still listed: %+v, current ratio %v", changes, view.ClickHouse[0].CurrentRatio)
+	}
+	// Another cap in place is a change, named by what is written.
+	obs.NativeCH.ServerMiB = want.ServerMiB * 2
+	if changes := host(planTuning(obs, TuningOverrides{}, nil, nil)); len(changes) != 1 || changes[0].Setting != "max_server_memory_usage" || changes[0].Old != strconv.Itoa(want.ServerMiB*2)+" MiB" || changes[0].New != strconv.Itoa(want.ServerMiB)+" MiB" {
+		t.Fatalf("changes %+v", changes)
+	}
+}

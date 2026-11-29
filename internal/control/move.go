@@ -101,6 +101,9 @@ type MoveJob struct {
 	Databases     []MoveDatabase             `json:"databases"`
 	Files         []MoveFileCopy             `json:"files,omitempty"`
 	ClickHouse    *MoveClickHouse            `json:"clickhouse,omitempty"`
+	// Left is the data the operator left on the source, by
+	// "<engine>/<object>" (move_leave.go).
+	Left map[string]string `json:"left,omitempty"`
 	// Plugins are the plugin services the move copies (move_plugin.go).
 	Plugins    []MovePluginService `json:"plugins,omitempty"`
 	Redis      bool                `json:"redis"`
@@ -341,9 +344,11 @@ type MovePlan struct {
 	// panel), panel, or public (the TLS relay on the source's public
 	// address, only on request).
 	ReplicationNetwork string `json:"replication_network,omitempty"`
-	// LeaveClickHouse: the contents of the application's ClickHouse
-	// database stay on the source; the destination's starts empty.
-	LeaveClickHouse bool `json:"leave_clickhouse,omitempty"`
+	// Leave lists the data the operator leaves on the source, as
+	// "<engine>/<object>" (move_leave.go): the destination's starts empty.
+	Leave []string `json:"leave,omitempty"`
+	// leaveHonoured are the Leave entries the plan found and applied.
+	leaveHonoured []string
 	// AutoCutover: the final sync and the finish start by themselves once
 	// DNS points to the destination (default when every database
 	// replicates continuously, move_auto.go).
@@ -445,9 +450,10 @@ type moveStartInput struct {
 	// ReplicationNetwork is "auto" (the default), "panel" or "public"; see
 	// MovePlan.ReplicationNetwork.
 	ReplicationNetwork string `json:"replication_network,omitempty"`
-	// LeaveClickHouse leaves the contents of the ClickHouse database on
-	// the source: the destination's database starts empty.
-	LeaveClickHouse bool `json:"leave_clickhouse,omitempty"`
+	// Leave lists the data to leave on the source, as "<engine>/<object>"
+	// (move_leave.go): nothing of it is copied and the destination's
+	// starts empty.
+	Leave []string `json:"leave,omitempty"`
 	// AutoCutover runs the final sync and the finish automatically once DNS
 	// points to the destination; absent, the plan's default applies.
 	AutoCutover *bool `json:"auto_cutover,omitempty"`
@@ -671,6 +677,9 @@ type moveView struct {
 	// TargetServerName is the destination's display name, for pages
 	// that show the move without the server list.
 	TargetServerName string `json:"target_server_name,omitempty"`
+	// LeaveOptions are the data a stopped move can still leave on the
+	// source (the leave-data action).
+	LeaveOptions []MoveLeaveOption `json:"leave_options,omitempty"`
 }
 
 func moveJobView(job MoveJob) moveView {
@@ -679,7 +688,7 @@ func moveJobView(job MoveJob) moveView {
 	for i := range job.Steps {
 		job.Steps[i].Title = moveStepTitle(job.Steps[i].Key, job.Steps[i].Title)
 	}
-	view := moveView{MoveJob: job, Records: moveRecords(job), Actions: moveActions(job), Locked: moveLocks(job), Phase: movePhase(job)}
+	view := moveView{MoveJob: job, Records: moveRecords(job), Actions: moveActions(job), Locked: moveLocks(job), Phase: movePhase(job), LeaveOptions: moveLeaveOptions(job)}
 	if !terminalMoveState(job.State) && !job.Switched {
 		view.LockEstimate = moveLockEstimate(job)
 	}
@@ -730,15 +739,15 @@ func moveActions(job MoveJob) []string {
 	if moveHasExcludedTables(job) && !terminalMoveState(job.State) && job.State != moveStateSyncing && job.State != moveStateFinishing && !job.Switched {
 		actions = append(actions, "excluded-tables")
 	}
-	if moveCanLeaveClickHouse(job) == nil {
-		actions = append(actions, "leave-clickhouse")
+	if len(moveLeaveOptions(job)) > 0 {
+		actions = append(actions, "leave-data")
 	}
 	return actions
 }
 
 func moveHasCopyableData(job MoveJob) bool {
 	for _, d := range job.Databases {
-		if d.Copyable {
+		if d.Copyable && !job.left(moveEnginePostgres, d.SourceID) {
 			return true
 		}
 	}
@@ -756,7 +765,7 @@ func moveHasExcludedTables(job MoveJob) bool {
 
 func moveHasFiles(job MoveJob) bool {
 	for _, f := range job.Files {
-		if f.Transfer {
+		if f.Transfer && !job.left(moveEngineFiles, f.ID) {
 			return true
 		}
 	}
@@ -765,7 +774,7 @@ func moveHasFiles(job MoveJob) bool {
 
 // moveCanFinalSync reports whether a final sync has anything to copy.
 func moveCanFinalSync(job MoveJob) bool {
-	return moveHasCopyableData(job) || moveHasFiles(job) || job.ClickHouse != nil && !job.ClickHouse.Leave || len(job.Plugins) > 0
+	return moveHasCopyableData(job) || moveHasFiles(job) || job.ClickHouse != nil && !job.left(moveEngineClickHouse, job.ClickHouse.SourceDatabase) || slices.ContainsFunc(job.Plugins, func(p MovePluginService) bool { return !job.left(moveEnginePlugin, p.SourceID) })
 }
 
 // ---- routes -------------------------------------------------------------------
@@ -784,7 +793,7 @@ func (c *Control) movePlanRoute(w http.ResponseWriter, r *http.Request) {
 	if raw := q.Get("addresses"); raw != "" {
 		addresses = strings.Split(raw, ",")
 	}
-	plan, status, err := c.computeMovePlan(r, r.PathValue("id"), moveStartInput{TargetServer: q.Get("target_server"), RuntimeOverride: q.Get("runtime_override"), Addresses: addresses, ReplicationNetwork: q.Get("replication_network"), LeaveClickHouse: q.Get("leave_clickhouse") == "1"})
+	plan, status, err := c.computeMovePlan(r, r.PathValue("id"), moveStartInput{TargetServer: q.Get("target_server"), RuntimeOverride: q.Get("runtime_override"), Addresses: addresses, ReplicationNetwork: q.Get("replication_network"), Leave: moveLeaveList(q.Get("leave"))})
 	if err != nil {
 		agent.Fail(w, status, err)
 		return
@@ -872,6 +881,9 @@ func (c *Control) moveActionRoute(w http.ResponseWriter, r *http.Request) {
 		FinalBackup bool `json:"final_backup,omitempty"`
 		// Enabled switches the automatic cutover on or off.
 		Enabled *bool `json:"enabled,omitempty"`
+		// Engine and Object name the data leave-data leaves on the source.
+		Engine string `json:"engine,omitempty"`
+		Object string `json:"object,omitempty"`
 	}
 	if r.ContentLength != 0 {
 		if err := agent.Decode(w, r, &in); err != nil {
@@ -933,8 +945,8 @@ func (c *Control) moveActionRoute(w http.ResponseWriter, r *http.Request) {
 			}
 			return moveSetExcludedChoices(job, in.Database, in.Tables)
 		})
-	case "leave-clickhouse":
-		job, err = c.moveLeaveClickHouse(ctx, id)
+	case "leave-data":
+		job, err = c.moveLeaveData(ctx, id, in.Engine, in.Object)
 	case "auto-cutover":
 		if in.Enabled == nil {
 			err = errors.New("say whether the automatic cutover is enabled")
@@ -1057,7 +1069,7 @@ func (c *Control) computeMovePlan(r *http.Request, appID string, in moveStartInp
 		return plan, 400, errors.New("replication must be auto or dump")
 	}
 	plan.Replication = cmp.Or(in.Replication, moveReplicationAuto)
-	plan.LeaveClickHouse = in.LeaveClickHouse
+	plan.Leave = moveLeaveNormalize(in.Leave)
 	if !slices.Contains([]string{"", moveReplicationNetworkAuto, moveReplicationPathPanel, moveReplicationPathPublic}, in.ReplicationNetwork) {
 		return plan, 400, errors.New("replication_network must be auto, panel or public")
 	}
@@ -1225,7 +1237,8 @@ func (c *Control) computeMovePlan(r *http.Request, appID string, in moveStartInp
 	needed := uint64(1 << 30)
 	for _, d := range source.Databases {
 		entry := MovePlanDatabase{ID: d.ID, Engine: d.Engine, Mode: d.Mode, Tables: d.Tables, SizeBytes: sizes[d.ID], Note: d.Reason, BeforeDeploy: d.BeforeDeploy.String()}
-		if d.Copyable {
+		leave := d.Copyable && plan.leaves(moveEnginePostgres, d.ID)
+		if d.Copyable && !leave {
 			entry.ExcludedTables = moveExcludedChoices(d.ExcludedTables, in.ExcludedTables[d.ID])
 			if moveExcludedUnmeasured(entry.ExcludedTables) {
 				var listing agent.DatabaseTables
@@ -1236,6 +1249,11 @@ func (c *Control) computeMovePlan(r *http.Request, appID string, in moveStartInp
 			planMoveExcludedTables(&plan, entry, host)
 		}
 		switch {
+		case leave:
+			// Still provisioned on the destination, where it starts empty.
+			entry.Action, entry.Note = "leave", moveLeftNote
+			copyable++
+			plan.left(moveEnginePostgres, d.ID, "PostgreSQL "+d.ID)
 		case d.Copyable && d.Tables == 0:
 			entry.Action, entry.Note = "skip_empty", "no tables; nothing to copy"
 			copyable++
@@ -1293,6 +1311,9 @@ func (c *Control) computeMovePlan(r *http.Request, appID string, in moveStartInp
 		}
 	} else {
 		plan.Notes = append(plan.Notes, "The destination's capacity could not be measured.")
+	}
+	if unknown := plan.leaveUnknown(); len(unknown) > 0 {
+		return plan, 400, fmt.Errorf("cannot be left behind (not data this move would copy): %s", strings.Join(unknown, ", "))
 	}
 	plan.Warnings = append(plan.Warnings, source.Notes...)
 	if plan.TargetRuntime == moveRuntimeContainer {
@@ -1472,12 +1493,12 @@ func (c *Control) createMove(r *http.Request, plan MovePlan) (MoveJob, error) {
 		job.Databases = append(job.Databases, entry)
 	}
 	job.ClickHouse = moveClickHouseFrom(source)
-	if job.ClickHouse != nil && plan.LeaveClickHouse {
-		job.ClickHouse.Leave, job.ClickHouse.Skipped = true, moveClickHouseLeft
+	for _, key := range plan.Leave {
+		job.leave(key)
 	}
 	job.Plugins = movePluginsFrom(source, plan)
 	for _, f := range plan.Files {
-		job.Files = append(job.Files, MoveFileCopy{ID: f.ID, Path: f.Path, Source: f.Source, Files: f.Files, Bytes: f.Bytes, Method: f.Method, Transfer: f.Action == "copy" || f.Action == "skip_empty"})
+		job.Files = append(job.Files, MoveFileCopy{ID: f.ID, Path: f.Path, Source: f.Source, Files: f.Files, Bytes: f.Bytes, Method: f.Method, Transfer: f.Action == "copy" || f.Action == "skip_empty" || f.Action == "leave"})
 	}
 	job.Target = Application{ID: src.ID, ServerID: plan.TargetServer, Repository: src.Repository, Branch: src.Branch, Domain: source.Domain, AdditionalDomains: slices.Clone(source.AdditionalDomains),
 		RedirectDomains: slices.Clone(plan.RedirectDomains), CustomerHosts: src.CustomerHosts, GitHubInstallation: src.GitHubInstallation, Generation: random()}

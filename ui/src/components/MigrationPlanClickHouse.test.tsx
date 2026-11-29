@@ -29,7 +29,7 @@ it('lists the ClickHouse database with its size and tables as copied', async () 
   details.open = true;
   fireEvent(details, new Event('toggle'));
   fireEvent.click(await screen.findByRole('button', { name: 'Review move' }));
-  const item = await screen.findByText((_, element) => element?.tagName === 'LI' && (element.textContent || '').startsWith('ClickHouse telemetry'));
+  const item = await screen.findByText((_, element) => element?.tagName === 'LI' && !!element.closest('.move-databases') && (element.textContent || '').startsWith('ClickHouse telemetry'));
   expect(item).toHaveTextContent('ClickHouse telemetry: 300.0 MiB, 5 tables · copied · ClickHouse 26.8.15.10, 120000 rows');
   expect(screen.getByRole('button', { name: 'Start move' })).toBeEnabled();
 });

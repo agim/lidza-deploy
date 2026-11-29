@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestSettingsApplyClassificationPerRuntime(t *testing.T) {
@@ -230,7 +231,14 @@ func TestNativeSettingsSaveRestartsThroughTheReleaseEngine(t *testing.T) {
 	}
 
 	// The branch is build-affecting: the panel deploys it.
-	result, err = f.m.patchNativeSettings(f.app.ID, SettingsPatch{Branch: "staging"})
+	// The restart's record turns live a moment before the manager stops
+	// counting the application as deploying.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		result, err = f.m.patchNativeSettings(f.app.ID, SettingsPatch{Branch: "staging"})
+		if err == nil || !strings.Contains(err.Error(), "a deployment of this application is running") || time.Now().After(deadline) {
+			break
+		}
+	}
 	if err != nil || result.Applied != SettingsAppliedDeploy || result.Deployment != nil {
 		t.Fatalf("native branch save %+v %v", result, err)
 	}

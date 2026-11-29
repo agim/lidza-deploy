@@ -53,12 +53,19 @@ func (c *Control) planMovePlugins(r *http.Request, plan *MovePlan, source agent.
 	var needed uint64
 	for _, p := range source.Plugins {
 		entry := MovePlanDatabase{ID: p.Resource, Engine: p.Service, Mode: "plugin", Tables: -1, SizeBytes: p.SizeBytes, Action: "copy", Note: "copied through the " + p.Plugin + " plugin's backup and restore"}
-		if !p.Copyable {
+		leave := p.Copyable && plan.leaves(moveEnginePlugin, p.Resource)
+		switch {
+		case !p.Copyable:
 			entry.ID, entry.Action, entry.Note = p.Service, "manual", p.Reason
+		case leave:
+			entry.Action, entry.Note = "leave", moveLeftNote
+			plan.left(moveEnginePlugin, p.Resource, p.Service+" service "+p.Resource)
 		}
 		plan.Databases = append(plan.Databases, entry)
-		// The backup arrives as one archive beside the restored data.
-		needed += 2 * uint64(max(p.SizeBytes, 0))
+		if !leave {
+			// The backup arrives as one archive beside the restored data.
+			needed += 2 * uint64(max(p.SizeBytes, 0))
+		}
 	}
 	if plan.TargetRuntime != moveRuntimeNative {
 		plan.Blockers = append(plan.Blockers, "Plugin services are provided to native applications; move with the native runtime.")
@@ -82,7 +89,7 @@ func (c *Control) planMovePlugins(r *http.Request, plan *MovePlan, source agent.
 		if provided >= 0 && slices.Contains(installed.Plugins[provided].Hooks, "import") {
 			plan.PluginImports = append(plan.PluginImports, p.Service)
 		}
-		if p.Copyable && !(p.Exports && slices.Contains(plan.PluginImports, p.Service)) {
+		if p.Copyable && !plan.leaves(moveEnginePlugin, p.Resource) && !(p.Exports && slices.Contains(plan.PluginImports, p.Service)) {
 			plan.Notes = append(plan.Notes, fmt.Sprintf("The %s service is copied whole twice, in the bulk copy and again in the final sync: its plugin cannot copy only what changed on both servers.", p.Service))
 		}
 	}

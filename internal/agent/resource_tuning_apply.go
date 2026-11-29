@@ -619,6 +619,7 @@ func (m *Manager) observeTuningRedis(ctx context.Context, h nativeHostData, apps
 	return out
 }
 
+var clickhouseServerCapTag = regexp.MustCompile(`<max_server_memory_usage>([0-9]+)</max_server_memory_usage>`)
 var clickhouseRatioTag = regexp.MustCompile(`<max_server_memory_usage_to_ram_ratio>([0-9.]+)</max_server_memory_usage_to_ram_ratio>`)
 
 func (m *Manager) observeTuningClickHouse(ctx context.Context, obs *tuningObservation) {
@@ -638,6 +639,11 @@ func (m *Manager) observeTuningClickHouse(ctx context.Context, obs *tuningObserv
 		if raw, err := os.ReadFile(h.path(nativeCHConfigFile)); err == nil {
 			if match := clickhouseRatioTag.FindSubmatch(raw); match != nil {
 				ch.Ratio, _ = strconv.ParseFloat(string(match[1]), 64)
+			}
+			if match := clickhouseServerCapTag.FindSubmatch(raw); match != nil {
+				if bytes, err := strconv.ParseInt(string(match[1]), 10, 64); err == nil {
+					ch.ServerMiB = int(bytes >> 20)
+				}
 			}
 		}
 		for _, r := range records {

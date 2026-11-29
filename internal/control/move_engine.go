@@ -245,6 +245,10 @@ func (c *Control) runMoveEngines(ctx context.Context, id, step, phase string, ki
 		info := engine.Info()
 		run.engineIndex, run.all = i, len(engines)
 		cp := moveCheckpointRef{run: run, key: moveCheckpointKey(phase, info.Kind, info.Object)}
+		if run.job().left(info.Kind, info.Object) {
+			run.log("%s is left on the source by choice; nothing of it is copied and it starts empty on the destination.", info.Label)
+			continue
+		}
 		if done := cp.Get().Done; done != nil {
 			run.log("%s was copied in this phase already (%s); skipping it.", info.Label, done.Format(time.RFC3339))
 			continue
@@ -579,10 +583,6 @@ func (e *moveClickHouseEngine) Info() moveEngineInfo {
 
 func (e *moveClickHouseEngine) Measure(context.Context) (moveMeasurement, error) {
 	job := e.run.job()
-	if job.ClickHouse.Leave {
-		// Left on the source: nothing to copy.
-		return moveMeasurement{ObjectLabel: "tables", Measured: true}, nil
-	}
 	for _, p := range job.Plan.Databases {
 		if p.Engine == moveEngineClickHouse {
 			return moveMeasurement{Bytes: p.SizeBytes, Objects: int64(max(p.Tables, 0)), ObjectLabel: "tables", Measured: p.SizeBytes > 0}, nil

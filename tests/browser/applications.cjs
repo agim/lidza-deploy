@@ -324,33 +324,67 @@ suite('applications', [
     },
   },
   {
-    name: 'move: a move stopped at the ClickHouse copy can leave that data behind',
+    name: 'move: the plan offers to leave each kind of data behind',
+    widths: [390, 1440],
+    async run({ page, state, open }) {
+      state.enrolled = [{ id: 'second', name: 'Second server', url: 'https://second.example.com' }];
+      const left = 'left on the source; starts empty on the destination';
+      const requested = [];
+      await page.route('**/api/control/apps/portal/move-plan*', route => {
+        const leave = (new URL(route.request().url()).searchParams.get('leave') || '').split(',').filter(Boolean);
+        requested.push(leave.join(','));
+        const mark = (key, entry) => leave.includes(key) ? { ...entry, action: 'leave', note: left } : entry;
+        return route.fulfill({ json: {
+          app_id: 'portal', source_server: 'local', target_server: 'second', source_runtime: 'native', runtime: 'go', target_runtime: 'native', runtime_choices: ['native'],
+          repository: 'acme/portal', branch: 'main', commit: '0123456789abcdef0123456789abcdef01234567', hostnames: ['portal.example.com'], environment_keys: [], copied_keys: [], destination_keys: ['DATABASE_URL'],
+          databases: [mark('postgresql/portal-db0001', { id: 'portal-db0001', engine: 'postgresql', mode: 'host', tables: 57, size_bytes: 45 * 2 ** 30, action: 'copy' }), mark('clickhouse/app_portal', { id: 'app_portal', engine: 'clickhouse', mode: 'host', tables: 9, size_bytes: 4 * 2 ** 30, action: 'copy', note: 'ClickHouse 26.8, 100000000 rows' })],
+          files: [mark('files/storage', { id: 'storage', path: 'shared/storage', source: 'shared/storage', files: 12, bytes: 3 * 2 ** 20, action: 'copy', method: 'direct' })],
+          redis: false, volumes: [], addresses: ['203.0.113.9'], warnings: [], notes: [], blockers: [], leave, max_attempts: 6,
+        } });
+      });
+      await open('/console/applications/portal/move');
+      await page.getByRole('button', { name: 'Review move' }).click();
+      const region = page.getByRole('region', { name: 'Data to move' });
+      await region.waitFor();
+      for (const label of ['Data of PostgreSQL portal-db0001', 'Data of ClickHouse app_portal', 'Data of Files in shared/storage']) await region.getByRole('group', { name: label }).waitFor();
+      await region.getByRole('group', { name: 'Data of ClickHouse app_portal' }).getByRole('button', { name: 'Leave behind' }).click();
+      await page.getByRole('group', { name: 'Data of ClickHouse app_portal' }).getByRole('button', { name: 'Leave behind', pressed: true }).waitFor();
+      assert(requested.includes('clickhouse/app_portal'), `the plan was not reviewed again with the choice: ${JSON.stringify(requested)}`);
+      await page.getByText('left behind (starts empty)').waitFor();
+      const width = page.viewportSize().width;
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert(overflow <= 0, `the plan scrolls sideways by ${overflow}px at ${width}px`);
+      if (process.env.TEST_SHOT_DIR) await page.getByRole('region', { name: 'Data to move' }).screenshot({ path: `${process.env.TEST_SHOT_DIR}/move-plan-leave-${width}.png` });
+    },
+  },
+  {
+    name: 'move: a move stopped at a failed copy can leave that data behind',
     widths: [390, 1440],
     async run({ page, state, open }) {
       const step = (key, status) => ({ key, title: key, status, log: [] });
       state.move = {
         id: 'm1', app_id: 'portal', source_server: 'local', target_server: 'local', target_runtime: 'native', runtime: 'go', state: 'failed', hostnames: ['portal.example.com'], addresses: ['203.0.113.9'],
-        dns: [], tls_ready: false, records: [], switched: false, actions: ['continue', 'abort', 'leave-clickhouse'],
+        dns: [], tls_ready: false, records: [], switched: false, actions: ['continue', 'abort', 'leave-data'], leave_options: [{ engine: 'clickhouse', object: 'telemetry', label: 'ClickHouse telemetry' }],
         steps: [step('plan', 'done'), step('prepare', 'done'), step('environment', 'done'), step('data', 'failed'), step('deploy', 'pending'), step('cutover', 'pending'), step('final_sync', 'pending'), step('finish', 'pending')],
         failure: { step: 'data', engine: 'ClickHouse telemetry', server: 'local', class: 'capacity', code: 'memory', message: 'Copy data failed (ClickHouse telemetry) on Production: memory limit exceeded.', attempt: 1, max_attempts: 6, time: new Date().toISOString() },
       };
       await open('/console/applications/portal/move');
-      const leave = page.getByRole('button', { name: 'Leave ClickHouse behind', exact: true });
+      const leave = page.getByRole('button', { name: 'Leave ClickHouse telemetry behind', exact: true });
       await leave.waitFor();
       const width = page.viewportSize().width;
       const heights = [];
-      for (const name of ['Leave ClickHouse behind', 'Retry', 'Abort move']) {
+      for (const name of ['Leave ClickHouse telemetry behind', 'Retry', 'Abort move']) {
         const box = await page.getByRole('button', { name, exact: true }).boundingBox();
         assert(box, `${name} is not shown`);
         assert(box.x >= 0 && box.x + box.width <= width, `${name} runs past the viewport at ${width}px`);
         heights.push(Math.round(box.height));
       }
       assert(heights.every(height => height === heights[0]), `a label wraps at ${width}px: the buttons are ${heights.join(', ')}px tall`);
-      if (process.env.TEST_SHOT_DIR) await page.locator('.move-actions').screenshot({ path: `${process.env.TEST_SHOT_DIR}/move-leave-clickhouse-${width}.png` });
+      if (process.env.TEST_SHOT_DIR) await page.locator('.move-actions').screenshot({ path: `${process.env.TEST_SHOT_DIR}/move-leave-data-${width}.png` });
       await leave.click();
       const dialog = page.getByRole('alertdialog');
-      await dialog.getByText('Leave the ClickHouse data behind?').waitFor();
-      await dialog.getByText(/starts there with an empty ClickHouse database/).waitFor();
+      await dialog.getByText('Leave ClickHouse telemetry behind?').waitFor();
+      await dialog.getByText(/starts there with an empty one/).waitFor();
     },
   },
   {

@@ -67,6 +67,9 @@ func (c *Control) planMoveFiles(plan *MovePlan, source agent.MoveSource, host ag
 			}
 		case set.Empty:
 			entry.Action = "skip_empty"
+		case plan.leaves(moveEngineFiles, set.ID):
+			entry.Action, entry.Note = "leave", moveLeftNote
+			plan.left(moveEngineFiles, set.ID, "files in "+set.Source)
 		default:
 			entry.Action, entry.Method = "copy", method
 			if set.Bytes > 0 {

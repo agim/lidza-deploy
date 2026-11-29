@@ -576,46 +576,53 @@ it('switches the automatic cutover while the move waits for DNS', async () => {
   expect(screen.getByText(/Off: run the final sync and finish the move yourself/)).toBeInTheDocument();
 });
 
-it('plans a move that leaves the ClickHouse data behind', async () => {
+it('plans a move that leaves chosen data behind', async () => {
   const requests: Array<{ url: string; method: string; body?: unknown }> = [];
   const clickhouse = { id: 'telemetry', engine: 'clickhouse', mode: 'host', tables: 9, size_bytes: 3 * 2 ** 30, action: 'copy', note: 'ClickHouse 26.8, 1000 rows' };
+  const files = { id: 'storage', path: 'storage', source: 'volume shop-storage', files: 4, bytes: 2 ** 20, action: 'copy', method: 'direct' };
+  const left = "left on the source; starts empty on the destination";
   vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit = {}) => {
     const method = init.method || 'GET';
     requests.push({ url, method, body: init.body ? JSON.parse(String(init.body)) : undefined });
     if (url === '/api/control/apps/shop/move' && method === 'GET') return respond(204, {});
     if (url.startsWith('/api/control/apps/shop/move-plan?')) {
-      const leave = url.includes('leave_clickhouse=1');
-      return respond(200, { ...plan, warnings: [], leave_clickhouse: leave, databases: [...plan.databases, leave ? { ...clickhouse, action: 'leave', note: "left on the source; the destination's database starts empty" } : clickhouse] });
+      const leave = (new URL(url, 'http://x').searchParams.get('leave') || '').split(',').filter(Boolean);
+      const mark = <T extends { action: string }>(key: string, entry: T) => leave.includes(key) ? { ...entry, action: 'leave', note: left } : entry;
+      return respond(200, { ...plan, warnings: [], leave, databases: [mark('postgresql/shop', plan.databases[0]), mark('clickhouse/telemetry', clickhouse)], files: [mark('files/storage', files)] });
     }
     return respond(202, job('running'));
   }));
   const { container } = render(<MigrationPlan appID="shop" serverID="alpha" servers={servers} pollMs={1000} />);
   open(container);
   fireEvent.click(await screen.findByRole('button', { name: 'Review move' }));
-  const box = await screen.findByRole('checkbox', { name: /Leave the ClickHouse data behind/ });
-  expect(box).not.toBeChecked();
-  fireEvent.click(box);
-  await waitFor(() => expect(screen.getByRole('checkbox', { name: /Leave the ClickHouse data behind/ })).toBeChecked());
-  expect(requests.some(r => r.url.includes('leave_clickhouse=1'))).toBe(true);
-  expect(screen.getByText(/left on the source ·/)).toBeInTheDocument();
+  const region = await screen.findByRole('region', { name: 'Data to move' });
+  // Every kind of data the move copies can be left behind.
+  for (const label of ['Data of PostgreSQL shop', 'Data of ClickHouse telemetry', 'Data of Files in volume shop-storage']) expect(within(region).getByRole('group', { name: label })).toBeInTheDocument();
+  fireEvent.click(within(within(region).getByRole('group', { name: 'Data of ClickHouse telemetry' })).getByRole('button', { name: 'Leave behind' }));
+  await waitFor(() => expect(within(screen.getByRole('group', { name: 'Data of ClickHouse telemetry' })).getByRole('button', { name: 'Leave behind' })).toHaveAttribute('aria-pressed', 'true'));
+  fireEvent.click(within(screen.getByRole('group', { name: 'Data of Files in volume shop-storage' })).getByRole('button', { name: 'Leave behind' }));
+  await waitFor(() => expect(within(screen.getByRole('group', { name: 'Data of Files in volume shop-storage' })).getByRole('button', { name: 'Leave behind' })).toHaveAttribute('aria-pressed', 'true'));
+  expect(within(screen.getByRole('group', { name: 'Data of PostgreSQL shop' })).getByRole('button', { name: 'Copy data' })).toHaveAttribute('aria-pressed', 'true');
+  expect(requests.some(r => r.url.includes('leave=clickhouse%2Ftelemetry%2Cfiles%2Fstorage'))).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Start move' }));
-  await waitFor(() => expect(requests.find(r => r.method === 'POST')?.body).toMatchObject({ target_server: 'beta', leave_clickhouse: true }));
+  await waitFor(() => expect(requests.find(r => r.method === 'POST')?.body).toMatchObject({ target_server: 'beta', leave: ['clickhouse/telemetry', 'files/storage'] }));
 });
 
-it('lets a move stopped at the ClickHouse copy leave that data behind and continue', async () => {
-  const posted: string[] = [];
-  const current = job('failed', { locked: false, phase: 'live', actions: ['continue', 'abort', 'leave-clickhouse'],
+it('lets a move stopped at a failed copy leave that data behind and continue', async () => {
+  const posted: Array<{ url: string; body?: unknown }> = [];
+  const current = job('failed', { locked: false, phase: 'live', actions: ['continue', 'abort', 'leave-data'],
+    leave_options: [{ engine: 'clickhouse', object: 'telemetry', label: 'ClickHouse telemetry' }],
     failure: { step: 'data', engine: 'ClickHouse telemetry', server: 'beta', class: 'capacity', code: 'memory', message: 'Copy data failed (ClickHouse telemetry) on Beta: memory limit exceeded', attempt: 1, max_attempts: 6, time: new Date().toISOString() },
     steps: steps({ plan: 'done', prepare: 'done', environment: 'done', data: 'failed' }) });
   vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit = {}) => {
-    if (init.method === 'POST') { posted.push(url); return respond(202, current); }
+    if (init.method === 'POST') { posted.push({ url, body: init.body ? JSON.parse(String(init.body)) : undefined }); return respond(202, current); }
     return respond(200, current);
   }));
   const { container } = render(<MigrationPlan appID="shop" serverID="alpha" servers={servers} pollMs={1000} />);
   open(container);
-  fireEvent.click(await screen.findByRole('button', { name: 'Leave ClickHouse behind' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave ClickHouse telemetry behind' }));
   const dialog = await screen.findByRole('alertdialog').catch(() => screen.findByRole('dialog'));
-  expect(dialog).toHaveTextContent('starts there with an empty ClickHouse database');
+  expect(dialog).toHaveTextContent('starts there with an empty one');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Leave it behind and continue' }));
-  await waitFor(() => expect(posted).toEqual(['/api/control/moves/m1/leave-clickhouse']));
+  await waitFor(() => expect(posted).toEqual([{ url: '/api/control/moves/m1/leave-data', body: { engine: 'clickhouse', object: 'telemetry' } }]));
 });

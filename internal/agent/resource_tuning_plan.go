@@ -236,8 +236,12 @@ type tuningRedisObs struct {
 type tuningCHObs struct {
 	ID    string
 	Ratio float64
-	Users []string
-	Query map[string]int // per user, MiB
+	// ServerMiB is the native server's cap as written (bytes, in MiB): its
+	// file always carries a ratio of 1 (renderNativeClickHouseConfig), so
+	// the cap is what shows whether the target is applied.
+	ServerMiB int
+	Users     []string
+	Query     map[string]int // per user, MiB
 }
 
 type tuningContainerDBObs struct {
@@ -441,7 +445,13 @@ func planTuning(obs tuningObservation, o TuningOverrides, peaks map[string][]Tun
 	native, container := computeClickHouseTuning(obs.Host, nativeCHUsers, len(obs.ContainerCH), o.ClickHouseMemoryRatio)
 	if ch := obs.NativeCH; ch != nil && nativeCHUsers > 0 {
 		view.ClickHouse = append(view.ClickHouse, TuningClickHouseView{ID: "host", Kind: "native", Users: nativeCHUsers, CurrentRatio: ch.Ratio, TargetRatio: native.Ratio, ServerMiB: native.ServerMiB, QueryMemoryMiB: native.QueryMemoryMiB, Override: o.ClickHouseMemoryRatio})
-		if ch.Ratio != native.Ratio {
+		switch {
+		case ch.ServerMiB > 0 && ch.ServerMiB == native.ServerMiB:
+			// The cap in place is the target: nothing to change.
+			view.ClickHouse[len(view.ClickHouse)-1].CurrentRatio = native.Ratio
+		case ch.ServerMiB > 0:
+			view.Changes = append(view.Changes, TuningChange{Resource: "clickhouse host", Setting: "max_server_memory_usage", Old: strconv.Itoa(ch.ServerMiB) + " MiB", New: strconv.Itoa(native.ServerMiB) + " MiB", Apply: "live"})
+		case ch.Ratio != native.Ratio:
 			view.Changes = append(view.Changes, TuningChange{Resource: "clickhouse host", Setting: "max_server_memory_usage_to_ram_ratio", Old: ratioText(ch.Ratio), New: ratioText(native.Ratio), Apply: "live"})
 		}
 		for _, user := range ch.Users {

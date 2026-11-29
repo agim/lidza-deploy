@@ -174,7 +174,7 @@ func (c *Control) moveEstimateEngines(ctx context.Context, job MoveJob, rates mo
 	out := MoveEstimate{Engines: []MoveEngineEstimate{}, Basis: rates.basis}
 	for _, engine := range c.moveEnginesOf(run, job) {
 		info := engine.Info()
-		if info.Kind == moveEngineClickHouse && job.ClickHouse != nil && job.ClickHouse.Leave {
+		if job.left(info.Kind, info.Object) {
 			continue // left on the source: no copy to estimate
 		}
 		m, _ := engine.Measure(ctx)
@@ -296,8 +296,8 @@ func moveSeconds(seconds float64) string {
 // movePlanEstimate estimates a planned move from its inventory.
 func (c *Control) movePlanEstimate(ctx context.Context, plan MovePlan, source agent.MoveSource, host agent.MoveHost) MoveEstimate {
 	job := MoveJob{Plan: plan, Redis: source.Redis, ClickHouse: moveClickHouseFrom(source)}
-	if job.ClickHouse != nil {
-		job.ClickHouse.Leave = plan.LeaveClickHouse
+	for _, key := range plan.Leave {
+		job.leave(key)
 	}
 	for _, d := range source.Databases {
 		if !d.Copyable {

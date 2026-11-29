@@ -69,6 +69,8 @@ export type MoveJob = {
   destination_stale?: boolean;
   /** The final sync and the finish start by themselves once DNS points to the destination. */
   auto_cutover?: boolean;
+  /** Data a stopped move can still leave on the source (the leave-data action). */
+  leave_options?: Array<{ engine: string; object: string; label: string }>;
   source_changes?: Array<{ time: string; kind: string; detail: string }>;
   /** replication: continuous or dump, with the reason for a dump and the replication path once set up. */
   databases?: Array<{ source_id: string; target_id?: string; copyable: boolean; excluded_tables?: MoveExcludedTable[]; replication?: string; replication_reason?: string; replication_link?: { path: string; host: string; port?: number; tls: boolean; subscribed?: boolean } }>;

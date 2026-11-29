@@ -363,17 +363,21 @@ BACKUP they understand. Scheduled ClickHouse backups use the same
 directory format as one local file and one off-site object; earlier
 `.zip` backups keep restoring (the format is read from the manifest).
 
-A move can leave the ClickHouse database's contents behind: tick **Leave
-the ClickHouse data behind** in the plan (`leave_clickhouse`), or, on a
-move that stopped at a failed step before anything of the database reached
-the destination, choose **Leave ClickHouse behind** (`POST
-/api/control/moves/{id}/leave-clickhouse`), which also continues the move.
-The destination still provisions the application's database and sets its
-`CLICKHOUSE_*` variables, but nothing is copied at the bulk copy or the
-final sync, so the application starts there with an empty database (one
-that creates its own tables at start needs nothing else). What the
-database holds stays on the source and becomes retained data when the move
-finishes. The choice cannot be undone within the move; abort and plan
+A move can leave any of the data it would copy behind
+(`internal/control/move_leave.go`): a PostgreSQL database, the ClickHouse
+database, a file set or a plugin's service. Choose **Leave behind** for it
+under **Data to move** in the plan (`leave`, a list of `<engine>/<object>`
+such as `postgresql/shop`, `clickhouse/telemetry`, `files/storage`,
+`plugin/<resource>`). On a move that stopped at a failed step, data of which
+nothing reached the destination yet can still be left with **Leave … behind**
+(`POST /api/control/moves/{id}/leave-data` with `engine` and `object`), which
+also continues the move; a database that replicates and a plugin's service
+are chosen in the plan only. The destination still provisions what is left
+and sets the application's connection variables, but nothing of it is copied
+at the bulk copy or the final sync, so the application starts there with an
+empty one (an application that creates its own tables at start needs nothing
+else). What it holds stays on the source and becomes retained data when the
+move finishes. The choice cannot be undone within the move; abort and plan
 again to copy the data after all.
 
 **PostgreSQL.** Dumps stay `pg_dump -Fc -Z zstd:1`. A host database is
