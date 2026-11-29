@@ -29,10 +29,14 @@ export function ResponseHeaders({ appID, disabled }: { appID: string; disabled?:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const path = `control/native-apps/${encodeURIComponent(appID)}/response-headers`;
-  const accept = (next: View) => { setView(next); setRows(Object.entries(next.headers || {}).sort(([a], [b]) => a.localeCompare(b))); };
-  useEffect(() => { setView(undefined); get<View>(path).then(accept).catch(reason => setError(message(reason))); }, [appID]);
+  // An answer without the lists (an agent that does not know the setting) is shown as not available.
+  const accept = (raw: Partial<View> | undefined) => {
+    const next: View = { headers: raw?.headers || {}, allowed: raw?.allowed || [], supported: Boolean(raw?.supported && raw?.allowed), reason: raw?.reason || (raw?.allowed ? undefined : "this server's agent does not offer the setting yet; update it"), applied: raw?.applied, hostnames: raw?.hostnames || [] };
+    setView(next); setRows(Object.entries(next.headers).sort(([a], [b]) => a.localeCompare(b)));
+  };
+  useEffect(() => { setView(undefined); get<Partial<View>>(path).then(accept).catch(reason => setError(message(reason))); }, [appID]);
   if (!view) return error ? <Card className="form-card"><SectionHeader title="Response headers" /><ErrorBanner>{error}</ErrorBanner></Card> : <Card className="form-card"><Loading label="Loading response headers…" /></Card>;
-  const header = <SectionHeader title="Response headers" description={`Headers the server adds to every response of ${view.hostnames.join(', ')}: the security headers a site cannot set itself.`} />;
+  const header = <SectionHeader title="Response headers" description={`Headers the server adds to every response of ${view.hostnames.join(', ') || 'this application'}: the security headers a site cannot set itself.`} />;
   if (!view.supported) return <Card className="form-card" data-response-headers={appID}>{header}<p className="muted-copy">Not available for this application: {view.reason}.</p></Card>;
   const used = new Set(rows.map(([name]) => name));
   const free = view.allowed.filter(name => !used.has(name));
@@ -42,7 +46,7 @@ export function ResponseHeaders({ appID, disabled }: { appID: string; disabled?:
   const save = async () => {
     setBusy(true); setError('');
     try {
-      accept(await put<View>(path, { headers: Object.fromEntries(rows.filter(([, value]) => value.trim())) }));
+      accept(await put<Partial<View>>(path, { headers: Object.fromEntries(rows.filter(([, value]) => value.trim())) }));
       notify('Response headers saved; the server sends them now.');
     } catch (reason) { setError(message(reason)); } finally { setBusy(false); }
   };

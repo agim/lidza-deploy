@@ -43,3 +43,14 @@ it('says why the setting is not available', async () => {
   expect(await screen.findByText(/Not available for this application/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Save response headers' })).not.toBeInTheDocument();
 });
+
+it('shows the setting as not available when the server answers without it', async () => {
+  // An older agent, or any answer that is not the setting's.
+  api.get.mockResolvedValue({ status: 'ok' });
+  render(<ResponseHeaders appID="shop" />);
+  expect(await screen.findByText(/does not offer the setting yet/)).toBeInTheDocument();
+  api.get.mockResolvedValue(undefined);
+  cleanup();
+  render(<ResponseHeaders appID="shop" />);
+  expect(await screen.findByText(/does not offer the setting yet/)).toBeInTheDocument();
+});
