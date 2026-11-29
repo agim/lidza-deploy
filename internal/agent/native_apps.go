@@ -679,6 +679,7 @@ func (m *Manager) nativeRoutes(mux *http.ServeMux) {
 	m.nativeHostDataRoutes(mux)
 	m.nativeCreateRoutes(mux)
 	m.nativeUsageRoutes(mux)
+	m.nativeResponseHeadersRoutes(mux)
 	mux.HandleFunc("GET /v1/native/capabilities", func(w http.ResponseWriter, r *http.Request) {
 		if _, err := m.nativeRoot(); err != nil {
 			Fail(w, 409, err)

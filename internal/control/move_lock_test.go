@@ -22,6 +22,7 @@ import (
 // here or exempted in moveLockExempt with a reason.
 var lockedMoveRoutes = []string{
 	"POST /api/control/native-apps/{id}/services/{unit}/{action}",
+	"PUT /api/control/native-apps/{id}/response-headers",
 	"POST /api/control/apps/{id}/apply-defaults",
 	"PUT /api/control/apps/{id}/previews",
 	"PUT /api/control/apps/{id}/redirects",

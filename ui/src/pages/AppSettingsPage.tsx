@@ -1,6 +1,7 @@
 import { RetainedResources } from '../components/RetainedResources';
 import { indexHref, navigate, resourceHref, withSticky } from '../lib/router';
 import { NativeDataServices } from '../components/NativeDataServices';
+import { ResponseHeaders } from '../components/ResponseHeaders';
 import { AppPorts } from '../components/AppPorts';
 import { AppAccessLog } from '../components/AppAccessLog';
 import { RedirectDomains } from '../components/RedirectDomains';
@@ -137,6 +138,7 @@ export function AppDomainsTab({ appID }: { appID: string }) {
       {(!settings.runtime || settings.runtime === 'go') && <label className="check-row"><Input name="customer_hosts" type="checkbox" checked={Boolean(settings.customer_hosts)} onChange={event => setSettings(current => current ? { ...current, customer_hosts: event.target.checked } : current)} /><span><strong>Serve approved customer hostnames</strong><small>Use only when the application validates hostnames through Līdza.</small></span></label>}
     </fieldset></Card>}</SettingsForm>
     {settings && <RedirectDomains appID={appID} disabled={settings.capabilities?.configure === false || move.locked} />}
+    {settings?.native && <ResponseHeaders appID={appID} disabled={settings.capabilities?.configure === false || move.locked} />}
   </div>;
 }
 

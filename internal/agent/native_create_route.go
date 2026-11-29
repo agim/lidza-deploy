@@ -72,6 +72,10 @@ func (m *Manager) serveNativeCreated(w http.ResponseWriter, r *http.Request, hos
 	if m.maintenancePage(w, r, a.Domain) {
 		return true
 	}
+	// The operator's response headers, where no Caddy route adds them.
+	for name, value := range m.nativeResponseHeadersFor(a.ID) {
+		w.Header().Set(name, value)
+	}
 	if policy.Runtime == "static" {
 		m.serveNativeCreatedStatic(w, r, policy)
 		return true

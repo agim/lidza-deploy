@@ -223,6 +223,40 @@ suite('applications', [
     },
   },
   {
+    name: 'domains: a native site sets its security response headers',
+    widths: [390, 1440],
+    async run({ page, open }) {
+      const allowed = ['Content-Security-Policy', 'Content-Security-Policy-Report-Only', 'Cross-Origin-Embedder-Policy', 'Cross-Origin-Opener-Policy', 'Cross-Origin-Resource-Policy', 'Permissions-Policy', 'Referrer-Policy', 'Strict-Transport-Security', 'X-Content-Type-Options', 'X-Frame-Options'];
+      let saved = {};
+      const puts = [];
+      await page.route('**/api/control/apps/portal/settings', async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ...app, env_keys: [], apply_effects: { env: 'deploy', fields: {} }, capabilities: { configure: true, routing: false }, runtime: 'astro', native: { id: 'portal', name: 'portal', runtime: 'astro', domain: 'portal.example.com', repository: 'acme/portal', branch: 'main', services: [], health_path: '/' } } });
+      });
+      await page.route('**/api/control/native-apps/portal/response-headers', route => {
+        if (route.request().method() === 'PUT') { saved = route.request().postDataJSON().headers; puts.push(saved); }
+        return route.fulfill({ json: { headers: saved, allowed, supported: true, applied: 'caddy', hostnames: ['portal.example.com', 'www.portal.example.com'] } });
+      });
+      await open('/console/applications/portal/domains');
+      const card = page.locator('[data-response-headers=portal]');
+      await card.getByText('No response headers are set.').waitFor();
+      await card.getByRole('button', { name: 'Add the recommended security headers' }).click();
+      for (const name of ['Strict-Transport-Security', 'X-Content-Type-Options', 'X-Frame-Options', 'Referrer-Policy']) await card.getByRole('textbox', { name }).waitFor();
+      await card.getByRole('combobox', { name: 'Add a header' }).selectOption('Content-Security-Policy');
+      await card.getByRole('button', { name: 'Add', exact: true }).click();
+      await card.getByRole('textbox', { name: 'Content-Security-Policy', exact: true }).fill("default-src 'self'");
+      await card.getByRole('note').waitFor();
+      const width = page.viewportSize().width;
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert(overflow <= 0, `the card scrolls sideways by ${overflow}px at ${width}px`);
+      if (process.env.TEST_SHOT_DIR) await card.screenshot({ path: `${process.env.TEST_SHOT_DIR}/response-headers-${width}.png` });
+      await card.getByRole('button', { name: 'Save response headers' }).click();
+      await until(() => puts.length === 1, 'the save request');
+      assert(puts[0]['X-Frame-Options'] === 'SAMEORIGIN' && puts[0]['Content-Security-Policy'] === "default-src 'self'" && Object.keys(puts[0]).length === 5, `saved ${JSON.stringify(puts[0])}`);
+      await card.getByRole('button', { name: 'Save response headers' }).isDisabled();
+    },
+  },
+  {
     name: 'domains: additional hostnames and customer hosts save',
     async run({ page, state, open }) {
       state.aliases = ['saved.example.com'];

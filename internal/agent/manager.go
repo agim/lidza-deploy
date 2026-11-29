@@ -350,6 +350,8 @@ func NewManager(parent context.Context, cfg Config, rt Runtime) (*Manager, error
 	m.wg.Add(1)
 	go m.archiveLoop()
 	m.wg.Add(1)
+	go m.responseHeadersLoop()
+	m.wg.Add(1)
 	go m.archiveLeftoversLoop()
 	m.wg.Add(1)
 	go m.swapLoop()

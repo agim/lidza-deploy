@@ -154,8 +154,9 @@ func (c *Control) nativeAppRoute(w http.ResponseWriter, r *http.Request) {
 		input = in
 	} else if r.PathValue("action") == "logs" {
 		path += "/logs?unit=" + url.QueryEscape(r.URL.Query().Get("unit"))
-	} else if action := r.PathValue("action"); action == "data" || action == "processes" {
-		// Data services provisioned on the host and per-unit usage.
+	} else if action := r.PathValue("action"); action == "data" || action == "processes" || action == "response-headers" {
+		// Data services provisioned on the host, per-unit usage, and the
+		// response headers the server adds for the application.
 		path += "/" + action
 	} else if r.PathValue("action") != "" {
 		http.NotFound(w, r)
@@ -163,6 +164,28 @@ func (c *Control) nativeAppRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	var out any
 	if err := c.agentCall(r, a.ServerID, r.Method, path, input, &out); err != nil {
+		agent.Fail(w, 409, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	agent.JSON(w, 200, out)
+}
+
+// nativeResponseHeaders saves the response headers the server adds to a
+// native application's hostnames (agent: native_response_headers.go).
+func (c *Control) nativeResponseHeaders(w http.ResponseWriter, r *http.Request) {
+	a, found := c.app(r.PathValue("id"))
+	if !found || a.Native == nil {
+		http.NotFound(w, r)
+		return
+	}
+	var in agent.ResponseHeadersRequest
+	if err := agent.Decode(w, r, &in); err != nil {
+		agent.Fail(w, 400, err)
+		return
+	}
+	var out agent.ResponseHeadersView
+	if err := c.agentCall(r, a.ServerID, http.MethodPut, "/v1/native/apps/"+url.PathEscape(a.ID)+"/response-headers", in, &out); err != nil {
 		agent.Fail(w, 409, err)
 		return
 	}

@@ -29,3 +29,29 @@ in `public-host` in its data directory): a hostname that resolves to an
 address of that name leads to this server, and passes when the probe from
 inside cannot prove it. The certificate authority still validates every
 certificate from outside.
+
+## Response headers
+
+A native application's security headers are a setting of the application
+(its Domains tab, **Response headers**): the server adds them to every
+response of the application's hostnames, which is the only way a static
+site gets them. The setting accepts the headers a browser treats as response
+policy and nothing that changes how a response is delivered, cached or
+authenticated: `Strict-Transport-Security`, `Content-Security-Policy`,
+`Content-Security-Policy-Report-Only`, `X-Content-Type-Options`,
+`X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` and the three
+`Cross-Origin-*-Policy` headers. Values are one line of printable ASCII.
+
+Behind a Caddy with an admin API the agent publishes one route of its own
+ahead of the others (`lidza-headers-<id>`): it matches the hostnames, sets
+the headers and passes the request on. The route that serves the
+application is never edited, another site on the server is not affected,
+and removing the setting removes exactly that route. The agent publishes
+it again after a restart and every ten minutes, follows changed hostnames
+and withdraws it when the application is removed. An application the agent
+serves itself gets the headers from the agent. Anywhere else the setting
+says it is not available. A set the web server refuses changes nothing.
+
+API: `GET` and `PUT /api/control/native-apps/{id}/response-headers` with
+`{"headers": {"<name>": "<value>"}}`; an empty set removes them
+(`internal/agent/native_response_headers.go`).

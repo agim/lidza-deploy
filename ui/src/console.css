@@ -894,3 +894,8 @@ html { scroll-padding-top: 84px; }
 .move-preflight > * + * { margin-top: var(--space-2); }
 /* Plugins tab: a plugin’s own checks under its row. */
 .plugin-checks { list-style: none; padding: 0; margin: var(--space-2) 0 0; display: grid; gap: var(--space-2); }
+
+/* Response headers card: its actions wrap, each a full row on a phone. */
+.response-headers-actions { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); margin-top: var(--space-4); }
+.response-headers-actions > .field { flex: 1 1 280px; min-width: 0; }
+@media (max-width: 640px) { .response-headers-actions > .button { flex: 1 1 100%; } }

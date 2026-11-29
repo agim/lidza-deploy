@@ -186,15 +186,18 @@ type diskState struct {
 	NativeApps        map[string]NativeApplication       `json:"native_apps,omitempty"`
 	// NativeStopped holds the native applications an operator stopped
 	// (app_lifecycle.go).
-	NativeStopped     map[string]NativeStoppedState      `json:"native_stopped,omitempty"`
-	GatewayPKI        map[string]gatewayPKI              `json:"gateway_pki,omitempty"`
-	StackSelections   map[string]*StackSelectionSnapshot `json:"stack_selections,omitempty"`
-	StackVolumes      map[string][]string                `json:"stack_volumes,omitempty"`
-	StackTransitions  map[string]StackTransition         `json:"stack_transitions,omitempty"`
-	Maintenance       *MaintenanceState                  `json:"maintenance,omitempty"`
-	ClickHouses       map[string]ClickHouseResource      `json:"clickhouses,omitempty"`
-	RetiredAppIDs     map[string]bool                    `json:"retired_app_ids,omitempty"`
-	RetainedResources map[string]RetainedResource        `json:"retained_resources,omitempty"`
+	NativeStopped map[string]NativeStoppedState `json:"native_stopped,omitempty"`
+	// NativeResponseHeaders are the response headers the operator set per
+	// native application (native_response_headers.go).
+	NativeResponseHeaders map[string]map[string]string       `json:"native_response_headers,omitempty"`
+	GatewayPKI            map[string]gatewayPKI              `json:"gateway_pki,omitempty"`
+	StackSelections       map[string]*StackSelectionSnapshot `json:"stack_selections,omitempty"`
+	StackVolumes          map[string][]string                `json:"stack_volumes,omitempty"`
+	StackTransitions      map[string]StackTransition         `json:"stack_transitions,omitempty"`
+	Maintenance           *MaintenanceState                  `json:"maintenance,omitempty"`
+	ClickHouses           map[string]ClickHouseResource      `json:"clickhouses,omitempty"`
+	RetiredAppIDs         map[string]bool                    `json:"retired_app_ids,omitempty"`
+	RetainedResources     map[string]RetainedResource        `json:"retained_resources,omitempty"`
 	// AppArchives are deleted applications that can be restored, by
 	// archive id; ArchivePurges the latest permanently deleted (archive.go).
 	AppArchives   map[string]AppArchive `json:"app_archives,omitempty"`
