@@ -99,7 +99,9 @@ jobs:
             dist/lidza-agent-linux-*.tar.gz.sha256
             dist/SOURCE_COMMIT
           if-no-files-found: error
-          retention-days: 14
+          # Only handed from the build job to the publish job of the same run;
+          # the release assets are the published copy.
+          retention-days: 1
   publish:
     needs: [build, browser]
     runs-on: ubuntu-24.04
