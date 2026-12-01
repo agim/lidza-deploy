@@ -1063,3 +1063,89 @@ func TestPgSignificant(t *testing.T) {
 		}
 	}
 }
+
+// A setting ALTER SYSTEM wrote overrides the managed file whatever it
+// says: it is named as overridden, not listed as a change the agent will
+// make, and never waits for a restart.
+func TestTuningViewNamesSettingsOverriddenByAlterSystem(t *testing.T) {
+	obs := tuningObservation{Host: TuningHost{CPUs: 8, MemoryMiB: 32095, DiskGiB: 386},
+		PG: &tuningPGObs{Cluster: "17/main", Major: 17, Port: 5432, IncludeOK: true, ConfFile: "/etc/postgresql/17/main/conf.d/90-lidza-tuning.conf",
+			Current:     map[string]string{"random_page_cost": "9", "work_mem": "1MB", "max_connections": "5000", "effective_io_concurrency": "200"},
+			Pending:     map[string]bool{"max_connections": true},
+			AlterSystem: map[string]bool{"random_page_cost": true, "work_mem": true, "max_connections": true, "effective_io_concurrency": true}}}
+	view := planTuning(obs, TuningOverrides{}, nil, nil)
+	if view.Postgres == nil {
+		t.Fatal("no PostgreSQL view")
+	}
+	marked := 0
+	for _, s := range view.Postgres.Settings {
+		switch s.Name {
+		case "random_page_cost", "work_mem", "max_connections", "effective_io_concurrency":
+			if s.Overridden != "ALTER SYSTEM" || s.Pending {
+				t.Fatalf("%s: %+v", s.Name, s)
+			}
+			marked++
+		default:
+			if s.Overridden != "" {
+				t.Fatalf("%s is marked overridden: %+v", s.Name, s)
+			}
+		}
+	}
+	if marked != 4 {
+		t.Fatalf("%d settings marked", marked)
+	}
+	for _, c := range view.Changes {
+		if c.Resource == "postgresql 17/main" && (c.Setting == "random_page_cost" || c.Setting == "work_mem" || c.Setting == "max_connections") {
+			t.Fatalf("an overridden setting is listed as a change: %+v", c)
+		}
+	}
+	if slices.Contains(view.PendingRestart, "max_connections") {
+		t.Fatalf("an overridden setting waits for a restart: %v", view.PendingRestart)
+	}
+	// effective_io_concurrency already runs at the computed value: no warning for it.
+	warned := false
+	for _, w := range view.Warnings {
+		if strings.Contains(w, "ALTER SYSTEM") {
+			warned = true
+			if !strings.Contains(w, "max_connections, random_page_cost, work_mem are set") || strings.Contains(w, "effective_io_concurrency") {
+				t.Fatalf("warning: %s", w)
+			}
+		}
+	}
+	if !warned {
+		t.Fatalf("no warning names the overridden settings: %v", view.Warnings)
+	}
+}
+
+// A virtual machine's virtual disk reports itself as rotational whatever is
+// underneath; real hardware with spinning disks really is rotational.
+func TestTuningHostTreatsAVirtualMachinesDiskAsSolidState(t *testing.T) {
+	previous := hostPath
+	t.Cleanup(func() { hostPath = previous })
+	machine := func(t *testing.T, flags string, disks map[string]string) TuningHost {
+		t.Helper()
+		root := t.TempDir()
+		hostPath = func(path string) string { return filepath.Join(root, path) }
+		os.MkdirAll(filepath.Join(root, "proc"), 0o755)
+		os.WriteFile(filepath.Join(root, "proc/cpuinfo"), []byte("processor\t: 0\nmodel name\t: Example CPU\nflags\t\t: "+flags+"\n\nprocessor\t: 1\nflags\t\t: "+flags+"\n"), 0o644)
+		for name, rotational := range disks {
+			dir := filepath.Join(root, "sys/block", name, "queue")
+			os.MkdirAll(dir, 0o755)
+			os.WriteFile(filepath.Join(dir, "rotational"), []byte(rotational+"\n"), 0o644)
+		}
+		return observeTuningHost("/")
+	}
+	if host := machine(t, "fpu vme de pse hypervisor lahf_lm", map[string]string{"vda": "1", "vdb": "1", "loop0": "1"}); host.Rotational {
+		t.Fatal("a virtual machine's virtual disk was taken for a spinning disk")
+	}
+	if host := machine(t, "fpu vme de pse lahf_lm", map[string]string{"sda": "1", "sdb": "1", "loop0": "0"}); !host.Rotational {
+		t.Fatal("real hardware with spinning disks was not detected as rotational")
+	}
+	if host := machine(t, "fpu vme de pse lahf_lm", map[string]string{"sda": "1", "nvme0n1": "0"}); host.Rotational {
+		t.Fatal("hardware with a solid-state disk was detected as rotational")
+	}
+	// A flag that only contains the word is not the hypervisor flag.
+	if host := machine(t, "fpu nohypervisorx", map[string]string{"sda": "1"}); !host.Rotational {
+		t.Fatal("a similar flag name was taken for the hypervisor flag")
+	}
+}

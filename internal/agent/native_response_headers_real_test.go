@@ -26,7 +26,7 @@ func TestResponseHeadersRouteOnARealCaddy(t *testing.T) {
 		t.Skip("set LIDZA_TEST_CADDY to run against a real Caddy")
 	}
 	root := t.TempDir()
-	for name, body := range map[string]string{"site/index.html": "<h1>site</h1>", "site/assets/app.js": "console.log(1)", "other/index.html": "<h1>other</h1>"} {
+	for name, body := range map[string]string{"site/index.html": "<h1>site</h1>", "site/assets/app.js": "console.log(1)", "site/_astro/Layout.SQE6YTjN.css": "body{}", "other/index.html": "<h1>other</h1>", "other/_astro/x.css": "p{}"} {
 		path := filepath.Join(root, name)
 		os.MkdirAll(filepath.Dir(path), 0o755)
 		os.WriteFile(path, []byte(body), 0o644)
@@ -93,6 +93,53 @@ func TestResponseHeadersRouteOnARealCaddy(t *testing.T) {
 	}
 	before := routes()
 	hosts := []string{"site.test", "www.site.test"}
+
+	// The cache of hashed build files: a year for a file that is there,
+	// nothing for one that is missing, for a page, or for another site.
+	status := func(host, path string) (int, http.Header) {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d%s", port, path), nil)
+		req.Host = host
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode, res.Header
+	}
+	cache, err := renderAssetCacheRoute("site", hosts, nativeAssetCachePaths["astro"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := caddy.publishOwnRoute(ctx, nativeAssetCacheRouteID("site"), cache); err != nil {
+			t.Fatal(err, log.String())
+		}
+	}
+	if code, got := status("site.test", "/_astro/Layout.SQE6YTjN.css"); code != 200 || got.Get("Cache-Control") != nativeAssetCacheControl {
+		t.Fatalf("a hashed file: HTTP %d, Cache-Control %q", code, got.Get("Cache-Control"))
+	}
+	if code, got := status("www.site.test", "/_astro/Layout.SQE6YTjN.css"); code != 200 || got.Get("Cache-Control") != nativeAssetCacheControl {
+		t.Fatalf("a hashed file on the other hostname: HTTP %d, Cache-Control %q", code, got.Get("Cache-Control"))
+	}
+	if code, got := status("site.test", "/_astro/missing.css"); code != 404 || got.Get("Cache-Control") != "" {
+		t.Fatalf("a missing file: HTTP %d, Cache-Control %q", code, got.Get("Cache-Control"))
+	}
+	if code, got := status("site.test", "/"); code != 200 || got.Get("Cache-Control") != "" {
+		t.Fatalf("the page: HTTP %d, Cache-Control %q", code, got.Get("Cache-Control"))
+	}
+	if code, got := status("other.test", "/_astro/x.css"); code != 200 || got.Get("Cache-Control") != "" {
+		t.Fatalf("another site: HTTP %d, Cache-Control %q", code, got.Get("Cache-Control"))
+	}
+	if _, got := status("site.test", "/assets/app.js"); got.Get("Cache-Control") != "public, max-age=31536000" {
+		t.Fatalf("the site's own Cache-Control for /assets changed: %q", got.Get("Cache-Control"))
+	}
+	if err := caddy.publishOwnRoute(ctx, nativeAssetCacheRouteID("site"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, got := status("site.test", "/_astro/Layout.SQE6YTjN.css"); got.Get("Cache-Control") != "" || len(routes()) != len(before) {
+		t.Fatalf("the cache route was not removed cleanly: %q, %d routes", got.Get("Cache-Control"), len(routes()))
+	}
 	headers := map[string]string{
 		"Strict-Transport-Security": "max-age=31536000; includeSubDomains",
 		"X-Content-Type-Options":    "nosniff",

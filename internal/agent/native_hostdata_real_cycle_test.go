@@ -157,6 +157,35 @@ func TestAnApplicationsDatabaseCanBeCreatedRemovedAndCreatedAgainOnARealServer(t
 
 			// Created, then removed with its application: nothing stays.
 			provision()
+			// The tuning observation tells a value ALTER SYSTEM wrote from one
+			// that comes from the configuration files, as PostgreSQL reports it.
+			if out, err := psql("postgres", "ALTER SYSTEM SET random_page_cost = 1.1;\nALTER SYSTEM SET work_mem = '8MB';\nSELECT pg_reload_conf();\n"); err != nil {
+				t.Fatal(err, out)
+			}
+			h := nativeHostDataHost(m)
+			clusters, err := h.listClusters(ctx)
+			if err != nil || len(clusters) != 1 {
+				t.Fatalf("clusters %v %v", clusters, err)
+			}
+			var observed *tuningPGObs
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+				observed, _, err = observeTuningPostgres(ctx, h, clusters[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if observed.AlterSystem["random_page_cost"] || time.Now().After(deadline) {
+					break
+				}
+			}
+			if !observed.AlterSystem["random_page_cost"] || !observed.AlterSystem["work_mem"] || observed.AlterSystem["shared_buffers"] || observed.AlterSystem["max_connections"] {
+				t.Fatalf("settings ALTER SYSTEM wrote: %v", observed.AlterSystem)
+			}
+			if observed.Current["random_page_cost"] != "1.1" || observed.Current["work_mem"] != "8MB" || observed.Current["max_connections"] == "" {
+				t.Fatalf("running values: %v", observed.Current)
+			}
+			if out, err := psql("postgres", "ALTER SYSTEM RESET ALL;\nSELECT pg_reload_conf();\n"); err != nil {
+				t.Fatal(err, out)
+			}
 			// A retained entry reports the real size of the host database,
 			// asked from PostgreSQL itself, not 0 B.
 			if size, err := retainedHostSize(ctx, m, "shop", RetainedComponent{Kind: "database", Name: "app_shop", Host: true}); err != nil || size < 1<<20 {

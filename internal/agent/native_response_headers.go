@@ -138,13 +138,23 @@ func renderResponseHeadersRoute(id string, hosts []string, headers map[string]st
 }
 
 func (c nativeCaddy) publishResponseHeaders(ctx context.Context, id string, hosts []string, headers map[string]string) error {
-	path := "/id/" + nativeResponseHeadersRouteID(id)
 	if len(headers) == 0 {
-		_, err := c.call(ctx, http.MethodDelete, path, nil)
-		return err
+		return c.publishOwnRoute(ctx, nativeResponseHeadersRouteID(id), nil)
 	}
 	route, err := renderResponseHeadersRoute(id, hosts, headers)
 	if err != nil {
+		return err
+	}
+	return c.publishOwnRoute(ctx, nativeResponseHeadersRouteID(id), route)
+}
+
+// publishOwnRoute puts one of the agent's own routes, known by its @id,
+// ahead of the server's others, replaces it in place when it changed and
+// leaves it alone when it did not; a nil route removes it.
+func (c nativeCaddy) publishOwnRoute(ctx context.Context, routeID string, route []byte) error {
+	path := "/id/" + routeID
+	if route == nil {
+		_, err := c.call(ctx, http.MethodDelete, path, nil)
 		return err
 	}
 	var current json.RawMessage
@@ -162,6 +172,85 @@ func (c nativeCaddy) publishResponseHeaders(ctx context.Context, id string, host
 	}
 	_, err = c.call(ctx, http.MethodPut, "/config/apps/http/servers/"+c.cfg.Server+"/routes/0", route)
 	return err
+}
+
+// ---- hashed build files ------------------------------------------------------
+
+// A static site's build puts its stylesheets, scripts and images under a
+// folder of content-hashed names (Astro: /_astro/). A file there never
+// changes under the same name, so browsers may keep it for a year instead
+// of asking again on every visit. The agent adds that for every Astro site
+// behind an admin-API Caddy with one more route of its own
+// ("lidza-cache-<id>"): the site's hostnames and that folder only, set on
+// successful responses, so a missing file is never remembered as missing.
+
+const nativeAssetCacheControl = "public, max-age=31536000, immutable"
+
+// nativeAssetCachePaths are the hashed build folders by runtime.
+var nativeAssetCachePaths = map[string][]string{"astro": {"/_astro/*"}}
+
+const nativeAssetCachePrefix = "lidza-cache-"
+
+func nativeAssetCacheRouteID(id string) string { return nativeAssetCachePrefix + id }
+
+func renderAssetCacheRoute(id string, hosts, paths []string) ([]byte, error) {
+	if !idPattern.MatchString(id) || len(hosts) == 0 || len(paths) == 0 {
+		return nil, errors.New("an asset cache route needs an application, hostnames and paths")
+	}
+	return json.Marshal(map[string]any{
+		"@id":   nativeAssetCacheRouteID(id),
+		"match": []any{map[string]any{"host": hosts, "path": paths}},
+		"handle": []any{map[string]any{
+			"handler": "headers",
+			"response": map[string]any{
+				"set":      map[string][]string{"Cache-Control": {nativeAssetCacheControl}},
+				"deferred": true,
+				"require":  map[string]any{"status_code": []int{http.StatusOK, http.StatusPartialContent, http.StatusNotModified}},
+			},
+		}},
+	})
+}
+
+// reconcileNativeAssetCache gives every static site with a hashed build
+// folder its cache route and removes the route of an application that is
+// gone or no longer such a site.
+func (m *Manager) reconcileNativeAssetCache(ctx context.Context, caddy nativeCaddy) {
+	m.mu.Lock()
+	want := map[string]NativeApplication{}
+	for id, a := range m.data.NativeApps {
+		if len(nativeAssetCachePaths[a.Runtime]) > 0 && a.Domain != "" {
+			want[id] = a
+		}
+	}
+	m.mu.Unlock()
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var routes []struct {
+		ID string `json:"@id"`
+	}
+	if _, err := caddy.get(bounded, "/config/apps/http/servers/"+caddy.cfg.Server+"/routes", &routes); err != nil {
+		return
+	}
+	for _, route := range routes {
+		if id, ours := strings.CutPrefix(route.ID, nativeAssetCachePrefix); ours {
+			if _, wanted := want[id]; !wanted {
+				_ = caddy.publishOwnRoute(bounded, route.ID, nil)
+			}
+		}
+	}
+	ids := make([]string, 0, len(want))
+	for id := range want {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		a := want[id]
+		route, err := renderAssetCacheRoute(id, append([]string{a.Domain}, a.AdditionalDomains...), nativeAssetCachePaths[a.Runtime])
+		if err != nil {
+			continue
+		}
+		_ = caddy.publishOwnRoute(bounded, nativeAssetCacheRouteID(id), route)
+	}
 }
 
 // nativeResponseHeadersView reports the setting and how it can be applied.
@@ -244,13 +333,11 @@ func (m *Manager) reconcileNativeResponseHeaders(ctx context.Context) {
 		ids = append(ids, id)
 	}
 	m.mu.Unlock()
-	if len(ids) == 0 {
-		return
-	}
 	caddy, ok := m.nativeCaddy(ctx)
 	if !ok {
 		return
 	}
+	m.reconcileNativeAssetCache(ctx, caddy)
 	sort.Strings(ids)
 	for _, id := range ids {
 		bounded, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -271,9 +358,10 @@ func (m *Manager) reconcileNativeResponseHeaders(ctx context.Context) {
 	}
 }
 
-// responseHeadersLoop keeps the published routes in step with the stored
-// settings: shortly after the agent starts, then every ten minutes, so a
-// changed hostname or a web server that lost its configuration is followed.
+// responseHeadersLoop keeps the agent's own routes (response headers, the
+// cache of hashed build files) in step with the applications: shortly
+// after the agent starts, then every ten minutes, so a changed hostname, a
+// new site or a web server that lost its configuration is followed.
 func (m *Manager) responseHeadersLoop() {
 	defer m.wg.Done()
 	wait := 20 * time.Second

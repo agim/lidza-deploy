@@ -85,7 +85,10 @@ type TuningSettingView struct {
 	Restart  bool   `json:"restart,omitempty"`
 	Pending  bool   `json:"pending,omitempty"` // configured, waits for a restart
 	Held     bool   `json:"held,omitempty"`    // computed value is within a tenth of the running one: kept, no restart
-	Formula  string `json:"formula,omitempty"`
+	// Overridden names what sets the running value in place of the managed
+	// file ("ALTER SYSTEM"): the target cannot apply until that is reset.
+	Overridden string `json:"overridden,omitempty"`
+	Formula    string `json:"formula,omitempty"`
 }
 
 type TuningPostgresView struct {
@@ -212,14 +215,17 @@ type tuningAppObs struct {
 }
 
 type tuningPGObs struct {
-	Cluster   string
-	Major     int
-	Port      int
-	Current   map[string]string
-	Pending   map[string]bool
-	InUse     int
-	ConfFile  string
-	IncludeOK bool
+	Cluster string
+	Major   int
+	Port    int
+	Current map[string]string
+	Pending map[string]bool
+	// AlterSystem marks the settings whose running value comes from
+	// postgresql.auto.conf (ALTER SYSTEM), which overrides the managed file.
+	AlterSystem map[string]bool
+	InUse       int
+	ConfFile    string
+	IncludeOK   bool
 }
 
 type tuningRedisObs struct {
@@ -350,6 +356,7 @@ func planTuning(obs tuningObservation, o TuningOverrides, peaks map[string][]Tun
 		}
 		sort.Strings(names)
 		targets := map[string]string{}
+		var overridden []string
 		for _, name := range names {
 			s := TuningSettingView{Name: name, Current: pg.Current[name], Computed: t.Settings[name], Override: o.Postgres[name], Restart: pgRestartSetting(name), Formula: t.Formulas[name]}
 			s.Target = s.Computed
@@ -366,6 +373,17 @@ func planTuning(obs tuningObservation, o TuningOverrides, peaks map[string][]Tun
 			// A held setting is written back as the running value, so what an
 			// earlier run left waiting for a restart no longer waits.
 			s.Pending = pg.Pending[name] && !s.Held
+			if pg.AlterSystem[name] {
+				// ALTER SYSTEM set this value: postgresql.auto.conf is read
+				// last, so whatever the managed file says does not apply and
+				// neither a reload nor a restart changes that.
+				s.Overridden, s.Pending = "ALTER SYSTEM", false
+				if s.Current != "" && pgNormalize(s.Current) != pgNormalize(s.Target) {
+					overridden = append(overridden, name)
+				}
+				pv.Settings = append(pv.Settings, s)
+				continue
+			}
 			if s.Current != "" && pgNormalize(s.Current) != pgNormalize(s.Target) {
 				apply := "reload"
 				if s.Restart {
@@ -384,6 +402,13 @@ func planTuning(obs tuningObservation, o TuningOverrides, peaks map[string][]Tun
 		if !pg.IncludeOK {
 			pv.Note = "postgresql.conf has no include_dir for conf.d; tuning is computed but not written. Restore the distribution's include_dir = 'conf.d' line."
 			view.Warnings = append(view.Warnings, pv.Note)
+		}
+		if len(overridden) > 0 {
+			is, values := "is", "value"
+			if len(overridden) > 1 {
+				is, values = "are", "values"
+			}
+			view.Warnings = append(view.Warnings, fmt.Sprintf("PostgreSQL %s: %s %s set with ALTER SYSTEM (postgresql.auto.conf), which overrides this server's tuning, so the running %s stay. To use the computed %s, run ALTER SYSTEM RESET for each and reload PostgreSQL.", pg.Cluster, strings.Join(overridden, ", "), is, values, values))
 		}
 		// The pool applications share follows the target configuration.
 		mc, _ := strconv.Atoi(targets["max_connections"])

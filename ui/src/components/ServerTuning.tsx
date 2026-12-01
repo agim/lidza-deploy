@@ -131,7 +131,7 @@ export function ServerTuning({ serverID }: { serverID: string }) {
   const last = view.jobs?.[0];
   const pgColumns: Column<TuningSetting>[] = [
     { id: 'name', label: 'Setting', render: row => <Stack gap="sm"><Cluster><code>{row.name}</code>{row.restart && <Badge tone="neutral">restart</Badge>}</Cluster>{row.formula && <small className="muted-copy">{row.formula}</small>}</Stack> },
-    { id: 'current', label: 'Running', render: row => <Cluster><span>{row.current || '—'}</span>{row.pending && <Badge tone="warning">restart pending</Badge>}</Cluster> },
+    { id: 'current', label: 'Running', render: row => <Cluster><span>{row.current || '—'}</span>{row.pending && <Badge tone="warning">restart pending</Badge>}{row.held && <span title="The computed value is within a tenth of the running one, so the running value is kept and PostgreSQL is not restarted for it."><Badge tone="neutral">held</Badge></span>}{row.overridden && <span title={`Set with ${row.overridden} (postgresql.auto.conf), which overrides this server's tuning. Run ALTER SYSTEM RESET ${row.name} and reload PostgreSQL to use the computed value.`}><Badge tone="warning">set by {row.overridden}</Badge></span>}</Cluster> },
     { id: 'computed', label: 'Computed', render: row => row.computed },
     { id: 'override', label: 'Override', render: row => <Input aria-label={`Override ${row.name}`} value={draft.postgres?.[row.name] || ''} placeholder="computed" onChange={event => setPG(row.name, event.target.value)} /> },
     { id: 'target', label: 'Target', render: row => <strong>{row.target}</strong> },

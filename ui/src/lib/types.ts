@@ -429,7 +429,7 @@ export interface HostErrorPages { dir: string; ready: boolean; problem?: string;
 export interface HostFirewallPlan { changes: { action: string; command: string }[]; unmanaged?: string[]; kept?: string[]; warnings?: string[]; fingerprint: string; confirm_seconds: number }
 export type RedisUse = 'cache' | 'queue' | 'persistent';
 export interface TuningOverrides { paused?: boolean; postgres?: Record<string, string>; connection_caps?: Record<string, number>; redis_max_memory_mib?: Record<string, number>; redis_use?: Record<string, RedisUse>; clickhouse_memory_ratio?: number; journal_max_use_mib?: number }
-export interface TuningSetting { name: string; current?: string; computed: string; override?: string; target: string; restart?: boolean; pending?: boolean; formula?: string }
+export interface TuningSetting { name: string; current?: string; computed: string; override?: string; target: string; restart?: boolean; pending?: boolean; held?: boolean; overridden?: string; formula?: string }
 export interface TuningCap { app_id: string; role: string; current: number; computed: number; override?: number; target: number; in_use: number; peak: number; pool?: number; pool_source?: string; superuser?: boolean; deferred?: boolean; warning?: string }
 export interface TuningRedisApp { app_id: string; dbs?: number[]; use: RedisUse; use_source: 'override' | 'probe' | 'default'; can_move?: boolean; move_blocked?: string }
 export interface TuningRedis { id: string; kind: 'shared' | 'own' | 'container'; apps: TuningRedisApp[]; used_bytes: number; max_bytes: number; policy?: string; target_mib: number; target_policy: string; override?: number; alert?: boolean; note?: string; error?: string }

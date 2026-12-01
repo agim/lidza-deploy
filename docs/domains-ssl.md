@@ -55,3 +55,14 @@ says it is not available. A set the web server refuses changes nothing.
 API: `GET` and `PUT /api/control/native-apps/{id}/response-headers` with
 `{"headers": {"<name>": "<value>"}}`; an empty set removes them
 (`internal/agent/native_response_headers.go`).
+
+### Hashed build files
+
+A static site's build keeps its stylesheets, scripts and images under a
+folder of content-hashed names (Astro: `/_astro/`). The agent serves those
+with `Cache-Control: public, max-age=31536000, immutable` for every Astro
+site behind an admin-API Caddy, by itself: one more route of its own
+(`lidza-cache-<id>`) for the site's hostnames and that folder only, set on
+successful responses, so a missing file is never remembered as missing and
+pages keep being revalidated. It follows the same upkeep as the response
+headers route and is removed with the application.

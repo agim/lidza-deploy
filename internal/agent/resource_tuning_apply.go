@@ -339,8 +339,27 @@ func observeTuningHost(path string) TuningHost {
 			solid++
 		}
 	}
-	host.Rotational = rotational > 0 && solid == 0
+	// A virtual machine's virtual disks report themselves as rotational
+	// whatever is underneath (virtio and Xen disks commonly do), so the
+	// flag says nothing there: a virtual machine is tuned for solid-state
+	// storage, which is what hosting providers give it.
+	host.Rotational = rotational > 0 && solid == 0 && !hostVirtualized()
 	return host
+}
+
+// hostVirtualized reports whether this machine runs under a hypervisor:
+// the CPU flag every hypervisor sets for its guests.
+func hostVirtualized() bool {
+	raw, err := os.ReadFile(hostPath("/proc/cpuinfo"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if name, flags, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(name) == "flags" {
+			return slices.Contains(strings.Fields(flags), "hypervisor")
+		}
+	}
+	return false
 }
 
 var tuningIncludeDir = regexp.MustCompile(`(?m)^\s*include_dir\s*=?\s*'conf\.d'`)
@@ -353,16 +372,22 @@ func observeTuningPostgres(ctx context.Context, h nativeHostData, cluster pgClus
 		names = append(names, "'"+name+"'")
 	}
 	slices.Sort(names)
-	out, err := h.psql(ctx, cluster.Port, "SELECT name, current_setting(name), pending_restart FROM pg_catalog.pg_settings WHERE name IN ("+strings.Join(names, ",")+");\n")
+	// sourcefile says where the running value comes from: ALTER SYSTEM
+	// writes postgresql.auto.conf, which PostgreSQL reads after every other
+	// file, so a setting found there overrides the managed include.
+	out, err := h.psql(ctx, cluster.Port, "SELECT name, current_setting(name), pending_restart, coalesce(sourcefile, '') FROM pg_catalog.pg_settings WHERE name IN ("+strings.Join(names, ",")+");\n")
 	if err != nil {
 		return nil, nil, errors.New("settings are unavailable")
 	}
-	pg := &tuningPGObs{Cluster: cluster.ID(), Major: cluster.Major, Port: cluster.Port, Current: map[string]string{}, Pending: map[string]bool{}}
+	pg := &tuningPGObs{Cluster: cluster.ID(), Major: cluster.Major, Port: cluster.Port, Current: map[string]string{}, Pending: map[string]bool{}, AlterSystem: map[string]bool{}}
 	for _, line := range strings.Split(out, "\n") {
 		parts := strings.Split(strings.TrimSpace(line), "|")
-		if len(parts) == 3 {
+		if len(parts) >= 3 {
 			pg.Current[parts[0]] = parts[1]
 			pg.Pending[parts[0]] = parts[2] == "t"
+			if len(parts) == 4 && filepath.Base(parts[3]) == "postgresql.auto.conf" {
+				pg.AlterSystem[parts[0]] = true
+			}
 		}
 	}
 	if file, err := h.psql(ctx, cluster.Port, "SHOW config_file;\n"); err == nil && filepath.IsAbs(file) && filepath.Clean(file) == file {

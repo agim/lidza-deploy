@@ -10,7 +10,16 @@ old and the new values.
   the server's maintenance window. A restart drops every connection on the
   server, so a restart-only value is changed only when its computed target has
   moved by more than a tenth from the running value; a smaller drift keeps the
-  running value (shown as held). An override is always applied as written. Every application gets its own connection cap
+  running value (shown as held). An override is always applied as written. A
+  value set with `ALTER SYSTEM` lives in `postgresql.auto.conf`, which
+  PostgreSQL reads after every other file: the managed include cannot change
+  it, so such a setting is shown as *set by ALTER SYSTEM*, is not listed as a
+  change and never waits for a restart; `ALTER SYSTEM RESET <name>` and a
+  reload hand it back to the tuning. Disk-dependent values
+  (`random_page_cost`, `effective_io_concurrency`) follow the kernel's
+  rotational flag on real hardware only: a virtual machine's virtual disks
+  report themselves as rotational whatever is underneath, so a virtual
+  machine is tuned for solid-state storage. Every application gets its own connection cap
   from its observed peak and configured pool, never below the sessions in use;
   computed caps wait for a day of samples, and caps change only when the target
   moves by more than a tenth.

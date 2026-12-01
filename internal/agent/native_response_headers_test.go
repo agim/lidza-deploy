@@ -148,6 +148,38 @@ func TestResponseHeadersSettingAppliesThroughARealCaddy(t *testing.T) {
 	if served().Get("Strict-Transport-Security") != "" || len(m.nativeResponseHeaders(a.ID)) != 0 {
 		t.Fatal("removing the setting left headers behind")
 	}
+	// An Astro site gets the cache of its hashed build files by itself,
+	// and loses it when it is no longer such a site.
+	cached := func() bool {
+		var route json.RawMessage
+		found, err := caddy.get(context.Background(), "/id/"+nativeAssetCacheRouteID(a.ID), &route)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if a.Runtime != "astro" {
+		t.Fatalf("the fixture is a %q application", a.Runtime)
+	}
+	if !cached() {
+		t.Fatal("the Astro site has no cache route for its hashed build files")
+	}
+	m.mu.Lock()
+	other := m.data.NativeApps[a.ID]
+	other.Runtime = "rails"
+	m.data.NativeApps[a.ID] = other
+	m.mu.Unlock()
+	m.reconcileNativeResponseHeaders(context.Background())
+	if cached() {
+		t.Fatal("an application that is not a static site kept the cache route")
+	}
+	m.mu.Lock()
+	m.data.NativeApps[a.ID] = a
+	m.mu.Unlock()
+	m.reconcileNativeResponseHeaders(context.Background())
+	if !cached() {
+		t.Fatal("the cache route did not come back")
+	}
 	// An application that is gone loses its route at the next upkeep.
 	if code, _, body = call("PUT", ResponseHeadersRequest{Headers: want}); code != 200 {
 		t.Fatalf("%d %s", code, body)
@@ -158,6 +190,9 @@ func TestResponseHeadersSettingAppliesThroughARealCaddy(t *testing.T) {
 	m.reconcileNativeResponseHeaders(context.Background())
 	if served().Get("X-Content-Type-Options") != "" || len(m.nativeResponseHeaders(a.ID)) != 0 {
 		t.Fatal("a removed application kept its response headers")
+	}
+	if cached() {
+		t.Fatal("a removed application kept its cache route")
 	}
 }
 

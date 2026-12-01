@@ -112,3 +112,16 @@ it('lists a Redis instance without applications', async () => {
   render(<ServerTuning serverID="edge" />);
   expect(await screen.findByText('No application uses this instance.')).toBeInTheDocument();
 });
+
+it('marks a held setting and one overridden by ALTER SYSTEM', async () => {
+  api.get.mockResolvedValue({ ...view, pending_restart: [], changes: [], warnings: ['PostgreSQL 17/main: random_page_cost is set with ALTER SYSTEM (postgresql.auto.conf), which overrides this server\'s tuning, so the running value stay.'],
+    postgres: { ...view.postgres, settings: [
+      { name: 'max_connections', current: '272', computed: '252', target: '272', restart: true, held: true },
+      { name: 'random_page_cost', current: '1.1', computed: '4', target: '4', overridden: 'ALTER SYSTEM' },
+    ] } });
+  render(<ServerTuning serverID="edge" />);
+  expect(await screen.findByText('held')).toBeInTheDocument();
+  expect(screen.getByText('set by ALTER SYSTEM')).toBeInTheDocument();
+  expect(screen.queryByText('restart pending')).not.toBeInTheDocument();
+  expect(screen.getByText(/overrides this server's tuning/)).toBeInTheDocument();
+});
