@@ -84,6 +84,7 @@ type TuningSettingView struct {
 	Target   string `json:"target"`
 	Restart  bool   `json:"restart,omitempty"`
 	Pending  bool   `json:"pending,omitempty"` // configured, waits for a restart
+	Held     bool   `json:"held,omitempty"`    // computed value is within a tenth of the running one: kept, no restart
 	Formula  string `json:"formula,omitempty"`
 }
 
@@ -354,9 +355,17 @@ func planTuning(obs tuningObservation, o TuningOverrides, peaks map[string][]Tun
 			s.Target = s.Computed
 			if s.Override != "" {
 				s.Target = s.Override
+			} else if s.Restart && s.Current != "" && !pgSignificant(s.Current, s.Computed) {
+				// Applying a restart-only setting drops every connection on
+				// the server. The computed value follows observed demand and
+				// the number of applications, so it drifts a little every
+				// week; a drift within a tenth keeps the running value.
+				s.Target, s.Held = s.Current, true
 			}
 			targets[name] = s.Target
-			s.Pending = pg.Pending[name]
+			// A held setting is written back as the running value, so what an
+			// earlier run left waiting for a restart no longer waits.
+			s.Pending = pg.Pending[name] && !s.Held
 			if s.Current != "" && pgNormalize(s.Current) != pgNormalize(s.Target) {
 				apply := "reload"
 				if s.Restart {
