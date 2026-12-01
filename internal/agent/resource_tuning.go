@@ -632,6 +632,35 @@ func tuningSignificant(current, target int64) bool {
 	return diff >= 2 && diff*10 > current
 }
 
+// pgSignificant applies tuningSignificant to two PostgreSQL setting values
+// ("550", "4GB", "4096MB"): numbers and sizes compare by amount, anything
+// else by text.
+func pgSignificant(current, target string) bool {
+	c, cu, cok := pgAmount(current)
+	t, tu, tok := pgAmount(target)
+	if !cok || !tok || cu != tu {
+		return pgNormalize(current) != pgNormalize(target)
+	}
+	return tuningSignificant(c, t)
+}
+
+// pgAmount splits a normalized setting value into its whole amount and unit
+// ("" for a plain number, "kB" for sizes, "ms" for durations).
+func pgAmount(value string) (int64, string, bool) {
+	n := pgNormalize(value)
+	unit := ""
+	for _, u := range []string{"kB", "ms"} {
+		if strings.HasSuffix(n, u) {
+			unit, n = u, strings.TrimSuffix(n, u)
+		}
+	}
+	f, err := strconv.ParseFloat(n, 64)
+	if err != nil || f != float64(int64(f)) {
+		return 0, "", false
+	}
+	return int64(f), unit, true
+}
+
 // redisAlert reports a noeviction instance above 80% of its limit.
 func redisAlert(policy string, used, limit int64) bool {
 	return policy == "noeviction" && limit > 0 && used*5 > limit*4

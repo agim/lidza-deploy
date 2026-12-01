@@ -982,3 +982,84 @@ func TestTuningViewTreatsAnAppliedNativeClickHouseCapAsApplied(t *testing.T) {
 		t.Fatalf("changes %+v", changes)
 	}
 }
+
+// A restart-only setting drops every connection when it is applied, and its
+// computed value drifts with observed demand. A drift within a tenth keeps
+// the running value, so the maintenance window does not restart PostgreSQL
+// every week; a real move, and an operator's override, still apply.
+func TestTuningHoldsRestartSettingsWithinATenth(t *testing.T) {
+	observe := func(current map[string]string, pending map[string]bool) tuningObservation {
+		obs := tuningObservation{
+			Host: TuningHost{CPUs: 8, MemoryMiB: 32768, DiskGiB: 320},
+			PG: &tuningPGObs{Cluster: "17/main", Major: 17, Port: 5432, IncludeOK: true, InUse: 108,
+				ConfFile: "/etc/postgresql/17/main/conf.d/90-lidza-tuning.conf", Current: current, Pending: pending},
+		}
+		for i := 0; i < 20; i++ {
+			obs.Apps = append(obs.Apps, tuningAppObs{ID: fmt.Sprintf("app%02d", i), Runtime: "rails", Role: fmt.Sprintf("role%02d", i), RoleKnown: true, RoleLimit: -1, InUse: 5, Pool: 10, ReleaseManaged: true})
+		}
+		return obs
+	}
+	settings := func(view ResourceTuningView) map[string]TuningSettingView {
+		byName := map[string]TuningSettingView{}
+		for _, s := range view.Postgres.Settings {
+			byName[s.Name] = s
+		}
+		return byName
+	}
+
+	// What the host computes from scratch.
+	computed := settings(planTuning(observe(map[string]string{}, map[string]bool{}), TuningOverrides{}, nil, nil))
+	mc, _ := strconv.Atoi(computed["max_connections"].Computed)
+	sbKB, unit, ok := pgAmount(computed["shared_buffers"].Computed)
+	if mc < 100 || !ok || unit != "kB" {
+		t.Fatalf("computed: %+v %+v", computed["max_connections"], computed["shared_buffers"])
+	}
+
+	// Running values a few percent off the computed ones: kept, nothing waits.
+	near := map[string]string{"max_connections": strconv.Itoa(mc - mc/20), "shared_buffers": strconv.FormatInt(sbKB/1024+sbKB/1024/20, 10) + "MB"}
+	view := planTuning(observe(near, map[string]bool{"max_connections": true}), TuningOverrides{}, nil, nil)
+	held := settings(view)
+	for _, name := range []string{"max_connections", "shared_buffers"} {
+		if s := held[name]; !s.Held || s.Target != near[name] || s.Pending {
+			t.Fatalf("%s should keep %s: %+v", name, near[name], s)
+		}
+		if slices.Contains(view.PendingRestart, name) {
+			t.Fatalf("%s must not wait for a restart: %v", name, view.PendingRestart)
+		}
+	}
+	for _, change := range view.Changes {
+		if change.Setting == "max_connections" || change.Setting == "shared_buffers" {
+			t.Fatalf("no change expected for a held setting: %+v", change)
+		}
+	}
+
+	// A real move still waits for the maintenance window.
+	far := map[string]string{"max_connections": strconv.Itoa(mc / 2), "shared_buffers": "128MB"}
+	view = planTuning(observe(far, map[string]bool{}), TuningOverrides{}, nil, nil)
+	moved := settings(view)
+	if moved["max_connections"].Held || moved["max_connections"].Target != strconv.Itoa(mc) || !slices.Contains(view.PendingRestart, "max_connections") || !slices.Contains(view.PendingRestart, "shared_buffers") {
+		t.Fatalf("a real move must apply: %+v pending %v", moved["max_connections"], view.PendingRestart)
+	}
+
+	// An operator's override is applied as written, however small the step.
+	override := strconv.Itoa(mc - mc/20 + 3)
+	view = planTuning(observe(near, map[string]bool{}), TuningOverrides{Postgres: map[string]string{"max_connections": override}}, nil, nil)
+	if s := settings(view)["max_connections"]; s.Held || s.Target != override || !slices.Contains(view.PendingRestart, "max_connections") {
+		t.Fatalf("override must apply: %+v pending %v", s, view.PendingRestart)
+	}
+}
+
+func TestPgSignificant(t *testing.T) {
+	for _, c := range []struct {
+		current, target string
+		want            bool
+	}{
+		{"550", "560", false}, {"550", "620", true}, {"3", "4", false}, {"0", "10", true},
+		{"4096MB", "4GB", false}, {"4GB", "4300MB", false}, {"4GB", "5GB", true}, {"128MB", "8GB", true},
+		{"on", "off", true}, {"on", "on", false}, {"0.9", "0.9", false},
+	} {
+		if got := pgSignificant(c.current, c.target); got != c.want {
+			t.Errorf("pgSignificant(%q, %q) = %v, want %v", c.current, c.target, got, c.want)
+		}
+	}
+}

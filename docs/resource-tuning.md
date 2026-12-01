@@ -7,7 +7,10 @@ old and the new values.
 
 - **PostgreSQL**: host cluster settings in a managed `conf.d` include. Values
   that apply on reload are applied at once; values that need a restart wait for
-  the server's maintenance window. Every application gets its own connection cap
+  the server's maintenance window. A restart drops every connection on the
+  server, so a restart-only value is changed only when its computed target has
+  moved by more than a tenth from the running value; a smaller drift keeps the
+  running value (shown as held). An override is always applied as written. Every application gets its own connection cap
   from its observed peak and configured pool, never below the sessions in use;
   computed caps wait for a day of samples, and caps change only when the target
   moves by more than a tenth.
