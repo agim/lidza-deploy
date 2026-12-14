@@ -30,7 +30,10 @@ serving release. A repository that pins by major (or major.minor) version,
 for example `26`, follows the server: each deploy resolves the pin to the
 highest matching version installed for the deployment account and records
 that exact version in the release, so installing a newer Node.js on the
-server is all a site needs to move to it. A version that is not installed
-fails the deploy with the installed versions listed. Another exact version,
+server is all a site needs to move to it. A version the deployment account does not have is not a failure: the agent installs the
+official release itself (checksum verified, in its own root-owned toolchain
+directory), for a major pin the newest published release of that major, and
+the build runs it. That also covers the serving release's version when it
+went missing from the server. Another exact version,
 a new `.tool-versions`, a symbolic link or a pin the build itself changes is
 refused.

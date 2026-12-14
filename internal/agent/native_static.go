@@ -257,7 +257,19 @@ func (m *Manager) prepareNativeStatic(ctx context.Context, a NativeApplication, 
 	}); err != nil {
 		return NativeReleaseRef{}, err
 	}
-	pins, err := prepareNativeRuntimePins(basePath, candidate, filepath.Join(account.HomeDir, ".asdf", "installs", "nodejs"), uid, gid)
+	log := deploymentNoteWriter{ctx}
+	pins, err := prepareNativeRuntimePins(basePath, candidate, filepath.Join(account.HomeDir, ".asdf", "installs", "nodejs"), uid, gid, func(want string) (string, error) {
+		// The deployment account does not have the version: the agent
+		// installs the official release itself, verified, and the build
+		// runs it (nativeStaticNodePath).
+		buildLogf(log, "==> Node.js %s: not installed for %s; installing it", want, account.Username)
+		root, err := m.nativeToolchainInstaller(a.ID, log).Node(ctx, want)
+		if err != nil {
+			return "", err
+		}
+		buildLogf(log, "Node.js %s: ready", filepath.Base(root))
+		return filepath.Base(root), nil
+	})
 	if err != nil {
 		return NativeReleaseRef{}, err
 	}
@@ -611,10 +623,16 @@ func validateNativeStaticArtifact(root string) error {
 // needs to move to it. Any other change (another exact version, a symlink,
 // a new .tool-versions) is refused, as is a pin the build itself changes.
 //
+// A version the deployment account does not have installed is not a
+// failure: install (the agent's own verified installer) provides it, for a
+// major pin the newest published release of that major. A nil install
+// keeps the earlier behaviour of failing with the installed versions.
+//
 // prepareNativeRuntimePins applies this to a new checkout before its build
 // and returns the pin files' contents the release must still have after it.
-func prepareNativeRuntimePins(base, candidate, installs string, uid, gid int) (map[string][]byte, error) {
+func prepareNativeRuntimePins(base, candidate, installs string, uid, gid int, install func(want string) (string, error)) (map[string][]byte, error) {
 	want := map[string][]byte{}
+	provided := "" // the version install already supplied for a major pin
 	for _, name := range []string{".node-version", ".tool-versions"} {
 		beforePath, afterPath := filepath.Join(base, name), filepath.Join(candidate, name)
 		before, beforeErr := os.ReadFile(beforePath)
@@ -629,6 +647,11 @@ func prepareNativeRuntimePins(base, candidate, installs string, uid, gid int) (m
 			}
 			if pin := strings.TrimSpace(string(requested)); nativeToolchainPartial.MatchString(pin) && len(requested) <= 256 {
 				version, _, err := resolveNativeToolchain(installs, pin)
+				if err != nil && install != nil {
+					if version, err = install(pin); err == nil {
+						provided = version
+					}
+				}
 				if err != nil {
 					return nil, fmt.Errorf("%s: %w", name, err)
 				}
@@ -656,7 +679,39 @@ func prepareNativeRuntimePins(base, candidate, installs string, uid, gid int) (m
 		}
 		want[name] = before
 	}
+	// An exact version (inherited, or resolved above) that the account no
+	// longer has is installed too, so a build never stops on a runtime
+	// that went missing from the server.
+	if exact := strings.TrimSpace(string(want[".node-version"])); install != nil && nativeToolchainExact.MatchString(exact) && strings.TrimPrefix(exact, "v") != provided {
+		if _, err := os.Stat(filepath.Join(installs, strings.TrimPrefix(exact, "v"), "bin", "node")); err != nil {
+			if _, err := install(strings.TrimPrefix(exact, "v")); err != nil {
+				return nil, fmt.Errorf(".node-version: %w", err)
+			}
+		}
+	}
 	return want, verifyNativeRuntimePins(candidate, want)
+}
+
+// nativeStaticNodePath is the bin directory of the agent's own Node.js for
+// a static build, or "" when the deployment account has the version the
+// release pins: the account's version manager then selects it as before.
+func nativeStaticNodePath(candidate, accountHome string) string {
+	raw, err := os.ReadFile(filepath.Join(candidate, ".node-version"))
+	if err != nil {
+		return ""
+	}
+	version := strings.TrimPrefix(strings.TrimSpace(string(raw)), "v")
+	if !nativeToolchainExact.MatchString(version) {
+		return ""
+	}
+	if _, err := os.Stat(filepath.Join(accountHome, ".asdf", "installs", "nodejs", version, "bin", "node")); err == nil {
+		return ""
+	}
+	bin := filepath.Join(nativeToolchains().Dir, "node", version, "bin")
+	if _, err := os.Stat(filepath.Join(bin, "node")); err != nil {
+		return ""
+	}
+	return bin
 }
 
 // verifyNativeRuntimePins checks that the release's pin files are regular

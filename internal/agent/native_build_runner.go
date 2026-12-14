@@ -65,6 +65,13 @@ func (m *Manager) runNativeBuildUnit(ctx context.Context, a NativeApplication, c
 		return "", 0, err
 	}
 	searchPath := account.HomeDir + "/.asdf/shims:" + account.HomeDir + "/.asdf/bin:/usr/local/bin:/usr/bin:/bin"
+	if a.Runtime == "astro" {
+		// A Node.js the agent installed for this release comes before the
+		// account's version manager, which does not have that version.
+		if bin := nativeStaticNodePath(candidate, account.HomeDir); bin != "" {
+			searchPath = bin + ":" + searchPath
+		}
+	}
 	var values map[string]string
 	if a.Runtime == "astro" {
 		values, err = m.nativeStaticEnvironment(a)
