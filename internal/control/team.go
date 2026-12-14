@@ -66,7 +66,9 @@ func routePermission(pattern string) string {
 	case "GET /api/control/storage/retention/plan", "GET /api/control/servers/{server}/backups/retention/plan":
 		// Plans list every backup object of the bucket.
 		return "infrastructure.manage"
-	case "GET /api/control/github/repos", "GET /api/control/github/branches":
+	case "GET /api/control/github/repos", "GET /api/control/github/branches",
+		// These read repository contents and answer with variable names only.
+		"GET /api/control/repos/environment", "POST /api/control/repos/rails-master-key", "GET /api/control/apps/{id}/environment/needs":
 		return "deploy.repositories"
 	case "POST /api/control/apps/{id}/owner-claim", "POST /api/control/apps/{id}/environment/{key}/reveal":
 		return "deploy.secrets"

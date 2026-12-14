@@ -115,6 +115,7 @@ async function mockConsole(page) {
       if (method === 'PUT') state.accessLogs[id] = { ...state.accessLogs[id], enabled: body.enabled, active: body.enabled, env_set: body.enabled, files: body.enabled ? 1 : 0, bytes: body.enabled ? 1024 : 0 };
       return send(state.accessLogs[id]);
     }
+    if (path === 'control/repos/environment' || /^control\/apps\/[^/]+\/environment\/needs$/.test(path)) return send({ repository: 'acme/portal', branch: 'main', commit: 'abcdef1', variables: [{ name: 'BACKUP_KEY', needed: false, secret: true, files: ['app/services/backups/crypto.rb'], set: false }, { name: 'QUEUE_DATABASE_URL', needed: true, secret: false, files: ['config/database.yml'], set: false }] });
     if (path === 'control/repos/detect') return send({ repository: 'acme/portal', branch: 'main', default_branch: 'main', branches: ['main', 'release'], commit: 'abcdef1', installation_id: 42, detected: true, mode: 'container', needs_postgres: false, needs_redis: false, reasons: ['go.mod: Līdza (Go) application'] });
     if (path === 'control/team') return send({ members: [{ id: 'owner', name: 'Operator', email: 'ops@example.com', role: 'admin', owner: true }] });
     if (path === 'control/audit') return send({ entries: [{ id: 'audit-one', action: 'server.console.unlock', actor: 'ops@example.com', created: now, target: 'local' }] });

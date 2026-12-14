@@ -143,6 +143,12 @@ func (p *Plan) runStep(ctx context.Context, dir string, step Step, stdout io.Wri
 	err := p.Exec.Run(ctx, Command{Name: step.Name, Dir: dir, Args: step.Args, Env: p.stepEnv(dir, step),
 		Network: step.Network, Database: step.Database, Build: build, Stdout: stdout, Stderr: p.Log})
 	if err != nil {
+		// A cancelled step did not fail because of its environment.
+		if ctx.Err() == nil {
+			for _, line := range environmentHint(dir, p.Env) {
+				p.logf("possible cause: %s", line)
+			}
+		}
 		return true, fmt.Errorf("release: %s failed: %w", step.Name, err)
 	}
 	return true, nil

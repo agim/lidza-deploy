@@ -724,6 +724,7 @@ func (m *Manager) nativeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/native/apps/{id}/settings", m.nativeSettingsRoute)
 	mux.HandleFunc("PATCH /v1/native/apps/{id}/settings", m.patchNativeSettingsRoute)
 	mux.HandleFunc("GET /v1/native/apps/{id}/environment/{key}", m.revealNativeCredential)
+	mux.HandleFunc("POST /v1/native/apps/{id}/rails-master-key/check", m.checkNativeRailsMasterKey)
 	mux.HandleFunc("POST /v1/native/apps/{id}/release", m.nativeReleaseRoute(false))
 	mux.HandleFunc("GET /v1/native/apps/{id}/releases", m.nativeReleasesRoute)
 	mux.HandleFunc("POST /v1/native/apps/{id}/deploy", func(w http.ResponseWriter, r *http.Request) {

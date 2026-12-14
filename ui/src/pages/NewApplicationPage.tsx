@@ -7,6 +7,7 @@ import { Badge, Button, Card, ErrorBanner, Field, Notice, PageHeader } from '../
 import { Input } from '../components/primitives/input';
 import { SummaryList } from '../components/SummaryList';
 import { Switch } from '../components/primitives/switch';
+import { EnvironmentNeeds } from '../components/EnvironmentNeeds';
 import { type DatabaseChoice, type EnvRow, type StepErrors, type WizardDraft, applyDetection, changeNativeRuntime, containerRequest, containerRuntimeLabels, defaultsKind, demoDetection, emptyDraft, frameworkLabel, hasBackups, idError, isLidza, lastStep, masterKeyName, mergeDefaults, nativeRequest, pinLabel, rowKey, runtimeLabels, stepErrors, steps } from '../components/wizard/model';
 import { get, post } from '../lib/api';
 import { type DefaultsResponse, defaultsRuntimeLabels, runtimeProfile } from '../lib/defaults';
@@ -239,6 +240,7 @@ export function NewApplicationPage({ serverID }: { serverID?: string }) {
           <MasterKeyField draft={draft} update={update} error={shown('master_key')} />
           <p className="inline-guidance"><KeyRound size={18} />{defaults.state === 'loading' ? 'Loading application defaults…' : defaults.state === 'error' ? 'Application defaults could not be loaded; they still apply on the first deployment.' : `${defaultsRuntimeLabels[kind]} application defaults are prefilled. Defaults also fill any variable left unset on the first deployment.`}</p>
           <EnvironmentList rows={draft.env} setRows={rows => update({ env: rows })} error={shown} />
+          {!demo && <EnvironmentNeeds repository={{ repository: draft.repository, branch: draft.branch, directory: draft.sourceDirectory, installation: draft.installation, masterKey: masterKeyName(draft) === 'RAILS_MASTER_KEY' ? draft.masterKey : '' }} present={[...draft.env.map(row => row.name), ...(draft.masterKey.trim() ? [masterKeyName(draft)] : [])]} onAdd={(name, value) => update({ env: [...draft.env, { key: rowKey(), name, value, kind: value || /KEY|SECRET|TOKEN|PASSWORD|SALT/.test(name) ? 'credential' : 'setting', edited: true }] })} />}
         </Panel>}
 
         {step === 7 && <Panel icon={<Rocket size={21} />} title="Review" description="Check everything, then create the application.">

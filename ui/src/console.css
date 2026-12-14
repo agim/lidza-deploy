@@ -899,3 +899,11 @@ html { scroll-padding-top: 84px; }
 .response-headers-actions { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); margin-top: var(--space-4); }
 .response-headers-actions > .field { flex: 1 1 280px; min-width: 0; }
 @media (max-width: 640px) { .response-headers-actions > .button { flex: 1 1 100%; } }
+
+.env-needs { display: grid; gap: var(--space-3); width: 100%; min-width: 0; margin-top: var(--space-4); }
+.env-need-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.env-need { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.env-need > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.env-need code { overflow-wrap: anywhere; }
+.env-needs details > summary { cursor: pointer; color: var(--muted-foreground, inherit); }
+.env-needs details[open] > summary { margin-bottom: var(--space-2); }

@@ -632,6 +632,9 @@ func (c *Control) routes(handle func(string, http.HandlerFunc)) {
 	handle("GET /api/control/github/repos", c.repos)
 	handle("GET /api/control/github/branches", c.branches)
 	handle("GET /api/control/repos/detect", c.detectRepository)
+	handle("GET /api/control/repos/environment", c.repositoryEnvironment)
+	handle("POST /api/control/repos/rails-master-key", c.repositoryRailsMasterKey)
+	handle("GET /api/control/apps/{id}/environment/needs", c.appEnvironmentNeeds)
 	handle("POST /api/control/native-apps", c.createNative)
 	handle("POST /api/control/github/config", c.configureGitHub)
 }
