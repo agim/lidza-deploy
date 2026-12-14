@@ -87,3 +87,15 @@ administrator infrastructure permission.
 See [moving applications](moving-applications.md). A move preserves app keys,
 database contents, uploads and schedules, verifies the destination before DNS
 changes, and keeps the source serving until the switch completes.
+
+## The application's public address
+
+An application the agent creates gets its public address in its environment
+file: `APP_HOST=<hostname>` and `APP_URL=https://<hostname>`. Production
+configuration commonly asks for it (allowed hosts, links in mail) and an
+application that requires it would otherwise fail its first build. Both are
+set when the application is created and added before a release when one is
+missing. A value that is set, including an empty one, is never changed:
+after a change of hostname, edit it under Environment. Applications adopted
+from an existing server keep their environment files as they are.
+

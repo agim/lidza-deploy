@@ -320,6 +320,9 @@ func (m *Manager) nativeReleasePlan(ctx context.Context, id string, policy Nativ
 	if err != nil {
 		return plan, err
 	}
+	if err := m.ensureNativeHostVariables(id, policy); err != nil {
+		return plan, err
+	}
 	env, err := nativeReleaseEnvironment(account, policy)
 	if err != nil {
 		return plan, err

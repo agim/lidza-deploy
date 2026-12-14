@@ -367,6 +367,9 @@ func (m *Manager) validateNativeCreateRequest(req *NativeCreateRequest) error {
 // defaults, the request, provisioned data and the values the host owns.
 func nativeCreateEnvironment(req NativeCreateRequest, root, port string, grant NativeDataGrant) (map[string]string, error) {
 	values := map[string]string{}
+	// The application's public address, for the configuration that asks for
+	// it (allowed hosts, links in mail); the request's own values win.
+	maps.Copy(values, nativeHostVariables(req.Domain))
 	switch req.Runtime {
 	case "rails":
 		values["RAILS_ENV"] = "production"
