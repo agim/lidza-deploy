@@ -126,3 +126,27 @@ func TestGeneratableNamesExcludeKeysSomeoneElseIssues(t *testing.T) {
 		}
 	}
 }
+
+// A Rails application that takes its Active Record Encryption keys from the
+// environment commonly builds the three names from a list.
+func TestScanExpandsNamesBuiltFromAList(t *testing.T) {
+	var s Scanner
+	s.Add("config/initializers/security.rb", []byte(`if Rails.env.production?
+  keys = %i[primary_key deterministic_key key_derivation_salt].map do |name|
+    variable = "ACTIVE_RECORD_ENCRYPTION_#{name.upcase}"
+    value = ENV[variable].presence || Rails.application.credentials.dig(:active_record_encryption, name)
+    raise "Missing #{variable}" if value.blank?
+  end
+end
+`))
+	s.Add("lib/unrelated.rb", []byte("label = \"REPORT_#{kind.upcase}\"\n"))
+	vars := s.Variables()
+	for _, name := range []string{"ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY", "ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY", "ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT"} {
+		if v := find(vars, name); v == nil || !v.Secret {
+			t.Errorf("%s: %+v", name, v)
+		}
+	}
+	if len(vars) != 3 {
+		t.Errorf("unexpected variables: %+v", vars)
+	}
+}

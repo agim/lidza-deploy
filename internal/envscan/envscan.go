@@ -82,9 +82,13 @@ func Wanted(p string) bool {
 }
 
 var (
-	rubyFetch   = regexp.MustCompile(`ENV\.fetch\(\s*["']([A-Z][A-Z0-9_]*)["']\s*([,)])`)
-	rubyIndex   = regexp.MustCompile(`ENV\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]`)
-	rubyBlock   = regexp.MustCompile(`^\s*(\{|do\b)`)
+	rubyFetch = regexp.MustCompile(`ENV\.fetch\(\s*["']([A-Z][A-Z0-9_]*)["']\s*([,)])`)
+	rubyIndex = regexp.MustCompile(`ENV\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]`)
+	rubyBlock = regexp.MustCompile(`^\s*(\{|do\b)`)
+	// A name built from a prefix and a list, as in
+	//   %i[primary_key salt].map { |name| ENV["APP_ENCRYPTION_#{name.upcase}"] }
+	rubyBuilt   = regexp.MustCompile(`"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_)#\{\s*[a-z_]+(?:\.to_s)?\.upcase\s*\}"`)
+	rubyWords   = regexp.MustCompile(`%[iw][\[({]([a-z0-9_\s]+)[\])}]`)
 	rubyCreds   = regexp.MustCompile(`\bcredentials\s*(\.\s*[a-z_]+|\[)`)
 	jsDot       = regexp.MustCompile(`(?:process\.env|import\.meta\.env)\.([A-Z][A-Z0-9_]*)`)
 	jsIndex     = regexp.MustCompile(`process\.env\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]`)
@@ -159,7 +163,8 @@ func (s *Scanner) Add(p string, content []byte) {
 	language := sourceExtensions[path.Ext(p)]
 	// A value read by a configuration file is one the application starts with.
 	config := language == "ruby" && (strings.HasSuffix(p, ".yml") || strings.HasSuffix(p, ".yaml"))
-	for _, line := range strings.Split(string(content), "\n") {
+	lines := strings.Split(string(content), "\n")
+	for index, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		switch language {
 		case "ruby", "python":
@@ -181,6 +186,19 @@ func (s *Scanner) Add(p string, content []byte) {
 				rest := line[m[1]:]
 				fallback := strings.Contains(rest, "||") || strings.Contains(rest, ".presence") || strings.Contains(rest, "? ") || strings.Contains(rest, ".blank?") || strings.Contains(rest, ".present?")
 				s.note(line[m[2]:m[3]], p, config && !fallback)
+			}
+			if m := rubyBuilt.FindStringSubmatch(line); m != nil {
+				// The list is on the same line or just above it.
+				for back := 0; back <= 3 && index-back >= 0; back++ {
+					words := rubyWords.FindStringSubmatch(lines[index-back])
+					if words == nil {
+						continue
+					}
+					for _, word := range strings.Fields(words[1]) {
+						s.note(m[1]+strings.ToUpper(word), p, false)
+					}
+					break
+				}
 			}
 			if rubyCreds.MatchString(line) {
 				s.readsCredentials = true
