@@ -223,7 +223,7 @@ export function stepErrors(step: number, draft: WizardDraft, existing: string[] 
     case 'Environment': {
       const keyName = masterKeyName(draft);
       if (keyName === 'LIDZA_MASTER_KEY' && draft.masterKey.trim() && !/^[a-fA-F0-9]{64}$/.test(draft.masterKey.trim())) set('master_key', 'Use the 64 hexadecimal characters of the existing key, or leave blank.');
-      if (keyName === 'RAILS_MASTER_KEY' && /\s/.test(draft.masterKey.trim())) set('master_key', 'Paste the key without spaces.');
+      if (keyName === 'RAILS_MASTER_KEY' && draft.masterKey.trim() && !/^[a-fA-F0-9]{32}$/.test(draft.masterKey.trim())) set('master_key', 'A Rails master key is the 32 hexadecimal characters in config/master.key.');
       const seen = new Set<string>();
       draft.env.forEach((row, index) => {
         if (!envPattern.test(row.name)) set(`env-${index}`, 'Use letters, numbers and underscores, starting with a letter.');

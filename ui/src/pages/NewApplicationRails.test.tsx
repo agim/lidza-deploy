@@ -74,7 +74,7 @@ it('creates a native Rails application from the detected setup', async () => {
   next();
 
   expect(screen.queryByLabelText('Application master key')).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText('Rails master key'), { target: { value: 'abc123' } });
+  fireEvent.change(screen.getByLabelText('Rails master key'), { target: { value: '0123456789abcdef0123456789abcdef' } });
   await waitFor(() => expect(screen.getByLabelText('Variable 1 name')).toHaveValue('RAILS_LOG_TO_STDOUT'));
   next();
 
@@ -87,7 +87,7 @@ it('creates a native Rails application from the detected setup', async () => {
   const body = JSON.parse(String(call?.[1]?.body));
   expect(body).toMatchObject({ id: 'shop', repository: 'acme/shop', branch: 'main', runtime: 'rails', domain: 'shop.example.com', health_path: '/up', server_id: 'host', github_installation: 7, data: { postgres: true, redis: true, backup_hours: 24, offsite: false } });
   expect(body.processes).toEqual([{ name: 'web', command: 'bin/rails server', web: true }, { name: 'worker', command: 'bundle exec sidekiq' }]);
-  expect(body.env).toEqual({ RAILS_LOG_TO_STDOUT: '1', RAILS_MASTER_KEY: 'abc123' });
+  expect(body.env).toEqual({ RAILS_LOG_TO_STDOUT: '1', RAILS_MASTER_KEY: '0123456789abcdef0123456789abcdef' });
   expect(body.env_kinds.RAILS_MASTER_KEY).toBe('credential');
   expect(body.env.LIDZA_MASTER_KEY).toBeUndefined();
 

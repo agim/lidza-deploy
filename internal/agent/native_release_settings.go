@@ -262,6 +262,9 @@ func (m *Manager) saveNativeReleaseSettings(a NativeApplication, p SettingsPatch
 			return nil, policy, fmt.Errorf("%s is managed by the host", key)
 		}
 		if value != nil {
+			if err := railsMasterKeyProblem(key, *value); err != nil {
+				return nil, policy, err
+			}
 			if _, err := nativeReleaseEnvLine(key, *value); err != nil {
 				return nil, policy, err
 			}

@@ -321,6 +321,9 @@ func (m *Manager) validateNativeCreateRequest(req *NativeCreateRequest) error {
 		case nativeReleaseHostKey(key):
 			return fmt.Errorf("%s is managed by the host", key)
 		}
+		if err := railsMasterKeyProblem(key, value); err != nil {
+			return err
+		}
 		if _, err := nativeReleaseEnvLine(key, value); err != nil {
 			return err
 		}
