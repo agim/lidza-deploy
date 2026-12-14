@@ -60,3 +60,9 @@ it('shows nothing when the code needs nothing more, and generates distinct secre
   expect(container.querySelector('.env-needs')).toBeNull();
   expect(randomSecret()).not.toBe(randomSecret());
 });
+
+it('says why the list could not be made', async () => {
+  api.get.mockRejectedValue(new Error('GitHub installation is disconnected'));
+  render(<EnvironmentNeeds appID="shop" present={[]} onAdd={() => {}} />);
+  expect(await screen.findByText(/could not be listed: GitHub installation is disconnected/)).toBeInTheDocument();
+});

@@ -38,7 +38,7 @@ func TestNativeAppsCannotEnterContainerMutationRoutes(t *testing.T) {
 // runtime instead of asking for a change plan.
 func TestNativeAppsReadDiagnosticsWithoutContainerGuard(t *testing.T) {
 	c := &Control{data: saved{Apps: map[string]Application{"shop": {ID: "shop", ServerID: "host", Runtime: "rails", Native: &agent.NativeApplication{ID: "shop", Name: "shop", Runtime: "rails", Services: []string{"lidza-app-shop-web.service"}}}}}}
-	for _, pattern := range []string{"GET /api/control/apps/{id}/errors", "GET /api/control/apps/{id}/security", "GET /api/control/apps/{id}/analytics-errors", "GET /api/control/apps/{id}/logs", "GET /api/control/apps/{id}/processes", "GET /api/control/apps/{id}/settings"} {
+	for _, pattern := range []string{"GET /api/control/apps/{id}/errors", "GET /api/control/apps/{id}/security", "GET /api/control/apps/{id}/analytics-errors", "GET /api/control/apps/{id}/logs", "GET /api/control/apps/{id}/processes", "GET /api/control/apps/{id}/settings", "GET /api/control/apps/{id}/environment/needs"} {
 		called := false
 		handler := c.nativeContainerGuard(pattern, func(w http.ResponseWriter, r *http.Request) { called = true; w.WriteHeader(200) })
 		r := httptest.NewRequest("GET", "/", nil)

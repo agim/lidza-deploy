@@ -75,7 +75,9 @@ func (c *Control) nativeContainerGuard(pattern string, next http.HandlerFunc) ht
 				next(w, r)
 				return
 			case "GET /api/control/apps/{id}/settings", "GET /api/control/apps/{id}/logs", "GET /api/control/apps/{id}/processes",
-				"GET /api/control/apps/{id}/errors", "GET /api/control/apps/{id}/security", "GET /api/control/apps/{id}/analytics-errors":
+				"GET /api/control/apps/{id}/errors", "GET /api/control/apps/{id}/security", "GET /api/control/apps/{id}/analytics-errors",
+				// What the code reads from its environment is read from the repository for every runtime.
+				"GET /api/control/apps/{id}/environment/needs":
 				next(w, r)
 				return
 			}

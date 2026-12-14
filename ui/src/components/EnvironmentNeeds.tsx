@@ -30,7 +30,7 @@ export function EnvironmentNeeds({ appID, repository, present, disabled, onAdd }
   onAdd: (name: string, value: string) => void;
 }) {
   const [view, setView] = useState<EnvironmentNeedsView>();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState('');
   const [keyState, setKeyState] = useState('');
   const source = appID
     ? `control/apps/${encodeURIComponent(appID)}/environment/needs`
@@ -39,9 +39,9 @@ export function EnvironmentNeeds({ appID, repository, present, disabled, onAdd }
       : '';
   useEffect(() => {
     let current = true;
-    setView(undefined); setFailed(false);
+    setView(undefined); setFailed('');
     if (!source) return;
-    get<EnvironmentNeedsView>(source).then(result => { if (current) setView(result); }).catch(() => { if (current) setFailed(true); });
+    get<EnvironmentNeedsView>(source).then(result => { if (current) setView(result); }).catch(reason => { if (current) setFailed(reason instanceof Error && reason.message ? reason.message : 'the request failed'); });
     return () => { current = false; };
   }, [source]);
 
@@ -59,7 +59,7 @@ export function EnvironmentNeeds({ appID, repository, present, disabled, onAdd }
     return () => { current = false; clearTimeout(timer); };
   }, [repository?.repository, repository?.branch, repository?.directory, repository?.installation, credentialsFile, typedKey]);
 
-  if (failed) return <p className="muted-copy">The repository could not be read to list the variables its code uses.</p>;
+  if (failed) return <p className="muted-copy">The variables this application's code reads could not be listed: {failed}</p>;
   if (!view) return source ? <p className="muted-copy" role="status">Reading the repository for the variables its code uses…</p> : null;
 
   const missing = (view.variables || []).filter(item => !item.set && !present.includes(item.name));
