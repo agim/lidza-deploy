@@ -43,3 +43,19 @@ For frontend reports, enable the framework reporter with `VITE_ANALYTICS=1` duri
 Automated tests cover parsing (Go JSON, Rails and Puma lines, Node exceptions and pino records, access-log probes), multiline panics and backtraces, same-timestamp occurrences, replay, redaction, encrypted outbox restart/retry, scoped authentication, stale app rejection, central deduplication, journal export conversion, native unit collection through the system and user journal scopes, and the control panel's diagnostics routes for native applications. The `settings` browser suite opens an error group and copies its stack trace and event details with fixture data. Existing PostgreSQL analytics tests cover the optional mode.
 
 Upgrade the control panel and hosting agents together. The existing v0.2.1 binaries do not include this collector/dashboard. No new framework release or manually copied reporting secret is required.
+
+## Busy services
+
+The agent reads each native service's journal through one stream and keeps
+up to 4,000 lines (256 KiB) of each service's output between two collector
+ticks (every 15 seconds). A tick reads a service's buffer to the end, up to
+64 KiB or 1,000 lines at a time, so a service that writes more than one
+read's worth between ticks loses nothing. Only when a service writes more
+than the buffer holds before a tick can read it are its oldest lines lost;
+the Errors page then shows a collector warning that names the service
+("The log of vatreja-server.service is written faster than it can be read:
+some lines were lost"), and it clears at the next tick that loses nothing.
+The warning belongs to the server, not to the application whose errors are
+shown. A service that logs that much usually logs every request in several
+lines; quieting its request log is the lasting remedy.
+

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -83,6 +84,25 @@ func journalEntryLines(stamp string, raw json.RawMessage) (time.Time, []string) 
 	return at, parts
 }
 
+// consoleLostWarning names the services whose log lines were lost, within
+// the 256 characters a collector status may carry.
+func consoleLostWarning(units []string) string {
+	units = slices.Compact(slices.Sorted(slices.Values(units)))
+	names := units
+	if len(names) > 3 {
+		names = names[:3]
+	}
+	text := strings.Join(names, ", ")
+	if len(units) > len(names) {
+		text += fmt.Sprintf(" and %d more", len(units)-len(names))
+	}
+	warning := "The log of " + text + " is written faster than it can be read: some lines were lost"
+	if len(warning) > 250 {
+		warning = warning[:249] + "…"
+	}
+	return warning
+}
+
 // nativeConsoleUnit is one collected service unit and where its reports go.
 type nativeConsoleUnit struct {
 	key     string // parser cursor key: incarnation:unit
@@ -125,6 +145,9 @@ func (m *Manager) collectNativeConsole(ctx context.Context, cfg ErrorReporting, 
 			since[user][unit] = cursors[key].Time
 		}
 	}
+	// lost names the services whose log overflowed its buffer before it
+	// could be read.
+	var lost []string
 	streams := map[bool]*journalStream{}
 	for _, user := range []bool{false, true} {
 		slices.Sort(scopes[user])
@@ -156,15 +179,30 @@ func (m *Manager) collectNativeConsole(ctx context.Context, cfg ErrorReporting, 
 		if cursor.Time.IsZero() {
 			cursor.Time = time.Now().UTC().Add(-journalLookback)
 		}
-		logs, limited := stream.take(u.unit)
-		logs, bounded := boundConsoleRead(logs)
-		if limited || bounded {
-			warning = "Service log read reached its size limit; some output may be missing"
+		// A busy service writes more than one read takes (64 KiB, 1,000
+		// lines), so a tick reads its buffer batch after batch until it is
+		// empty: what is not read now stays buffered for the next tick, but
+		// a service that always writes more than one read would fall
+		// further behind until the buffer overflowed and lost its oldest
+		// lines.
+		for pass := 0; pass < journalDrainPasses; pass++ {
+			logs, more, dropped := stream.takeBatch(u.unit)
+			if dropped {
+				lost = append(lost, u.unit)
+			}
+			logs, _ = boundConsoleRead(logs)
+			parsed, next := parseConsoleLines(logs, u.app, u.secrets, u.release, cfg.Apps[u.app], cursor, room-len(records))
+			records = append(records, parsed...)
+			cursor = next
+			cursors[u.key] = next
+			stream.consumed(u.unit, next.Time)
+			if !more || room-len(records) <= 0 {
+				break
+			}
 		}
-		parsed, next := parseConsoleLines(logs, u.app, u.secrets, u.release, cfg.Apps[u.app], cursor, room-len(records))
-		records = append(records, parsed...)
-		cursors[u.key] = next
-		stream.consumed(u.unit, next.Time)
+	}
+	if len(lost) > 0 {
+		warning = consoleLostWarning(lost)
 	}
 	for _, user := range []bool{false, true} {
 		if stream := streams[user]; stream != nil {

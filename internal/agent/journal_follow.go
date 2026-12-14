@@ -35,8 +35,11 @@ const (
 	journalBufferLines = 4000      // per unit, oldest dropped beyond it
 	journalBufferBytes = 256 << 10 // per unit
 	journalFeedLines   = 1000      // per unit and tick, like the former --lines=1000
-	journalFeedBytes   = 65535     // per unit and tick, the collector's read limit
-	journalEntryMax    = 1 << 20   // longer export lines are skipped
+	journalFeedBytes   = 65535     // per unit and parse, the collector's read limit
+	// journalDrainPasses bounds the parses of one unit in one tick: the
+	// buffer holds at most journalBufferBytes, so this many reads empty it.
+	journalDrainPasses = 8
+	journalEntryMax    = 1 << 20 // longer export lines are skipped
 	journalLookback    = 15 * time.Minute
 	journalMaxLookback = 24 * time.Hour
 	journalSettleQuiet = 300 * time.Millisecond
@@ -425,24 +428,33 @@ func (s *journalStream) add(raw []byte, set map[string]bool) {
 // take returns a unit's buffered lines for one parse, bounded like the
 // former per-unit read, and whether a limit was reached.
 func (s *journalStream) take(unit string) (string, bool) {
+	text, more, dropped := s.takeBatch(unit)
+	return text, more || dropped
+}
+
+// takeBatch returns a unit's buffered lines for one parse, bounded like the
+// former per-unit read. more says lines beyond the batch are still buffered
+// (read them with the next batch: nothing is lost); dropped says the buffer
+// overflowed since the last batch and its oldest lines are gone for good.
+func (s *journalStream) takeBatch(unit string) (text string, more, dropped bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b := s.buffers[unit]
 	if b == nil {
-		return "", false
+		return "", false, false
 	}
-	limited := b.dropped
+	dropped = b.dropped
 	b.dropped = false
 	var out strings.Builder
 	for i, line := range b.lines {
 		if i >= journalFeedLines || out.Len()+len(line.text)+1 >= journalFeedBytes {
-			limited = true
+			more = true
 			break
 		}
 		out.WriteString(line.text)
 		out.WriteByte('\n')
 	}
-	return out.String(), limited
+	return out.String(), more, dropped
 }
 
 // consumed drops a unit's lines before its new parser cursor. Lines at the

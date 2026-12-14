@@ -122,6 +122,7 @@ type journalHarness struct {
 	journal   *testJournal
 	mu        sync.Mutex
 	delivered []ConsoleError
+	warnings  []string // the collector status of each delivered batch
 	remote    *httptest.Server
 }
 
@@ -135,6 +136,7 @@ func newJournalHarness(t *testing.T, apps int) *journalHarness {
 		}
 		h.mu.Lock()
 		h.delivered = append(h.delivered, batch.Errors...)
+		h.warnings = append(h.warnings, batch.CollectionError)
 		h.mu.Unlock()
 		JSON(w, 200, map[string]string{"status": "stored"})
 	}))
@@ -433,5 +435,99 @@ func TestNativeJournalRestartsAfterJournaldEndsTheStream(t *testing.T) {
 	h.m.consoleTick(context.Background())
 	if calls := h.journal.calls(); len(calls) != 2 {
 		t.Fatal("a healthy restarted stream was restarted again", calls)
+	}
+}
+
+// busyServiceLines writes n plain log lines for one unit, with a distinct
+// error report every `every` lines, starting a minute ago.
+func (h *journalHarness) busyServiceLines(unit string, n, every int) (errors int) {
+	at := time.Now().UTC().Add(-time.Minute)
+	for i := range n {
+		message := "Completed 200 OK in " + strconv.Itoa(i) + "ms"
+		if i%every == 0 {
+			message = "RuntimeError (failure " + strconv.Itoa(i) + " in " + unit + "):"
+			errors++
+		}
+		h.journal.add(false, journalTestEntry("b"+strconv.Itoa(i), at.Add(time.Duration(i)*time.Microsecond), "_SYSTEMD_UNIT", unit, message))
+	}
+	return errors
+}
+
+func (h *journalHarness) lastWarning() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.warnings) == 0 {
+		return "(nothing delivered)"
+	}
+	return h.warnings[len(h.warnings)-1]
+}
+
+// A service that writes more than one read takes (1,000 lines) between two
+// ticks is read to the end by the tick: none of its errors waits behind the
+// read limit, and there is no warning because nothing was lost.
+func TestNativeJournalReadsABusyServiceToTheEndInOneTick(t *testing.T) {
+	h := newJournalHarness(t, 1)
+	unit := "lidza-app-app00-web.service"
+	wantErrors := h.busyServiceLines(unit, 3200, 400)
+	if wantErrors < 5 {
+		t.Fatal("test setup")
+	}
+	h.m.consoleTick(context.Background())
+	if got := len(h.reports()); got != wantErrors {
+		t.Fatalf("one tick reported %d of the service's %d errors", got, wantErrors)
+	}
+	if w := h.lastWarning(); w != "" {
+		t.Fatalf("a service that was read completely raised a warning: %q", w)
+	}
+	// Nothing is reported twice by the next tick.
+	h.m.consoleTick(context.Background())
+	if got := len(h.reports()); got != wantErrors {
+		t.Fatalf("the next tick reported %d, want %d", got, wantErrors)
+	}
+}
+
+// When the buffer really overflows before a tick, the lines that were lost
+// are the oldest, the warning names the service and the newest errors are
+// still reported.
+func TestNativeJournalWarnsNamingTheServiceOnlyWhenLinesWereLost(t *testing.T) {
+	h := newJournalHarness(t, 2)
+	busy, quiet := "lidza-app-app00-web.service", "lidza-app-app01-web.service"
+	h.busyServiceLines(busy, journalBufferLines+700, 1500)
+	at := time.Now().UTC().Add(-30 * time.Second)
+	h.journal.add(false, journalTestEntry("q1", at, "_SYSTEMD_UNIT", quiet, errorLine(quiet)))
+	h.m.consoleTick(context.Background())
+	warning := h.lastWarning()
+	if !strings.Contains(warning, busy) || strings.Contains(warning, quiet) || !strings.Contains(warning, "lost") {
+		t.Fatalf("warning %q", warning)
+	}
+	if len(warning) > 256 {
+		t.Fatalf("a warning of %d characters is refused by the panel (256)", len(warning))
+	}
+	reported := map[string]bool{}
+	for _, r := range h.reports() {
+		reported[r.Container] = true
+	}
+	if !reported[quiet] || !reported[busy] {
+		t.Fatalf("services reported: %v", reported)
+	}
+	// The next tick has nothing lost, so the warning clears.
+	h.journal.add(false, journalTestEntry("q2", time.Now().UTC().Add(-10*time.Second), "_SYSTEMD_UNIT", quiet, "RuntimeError (again):"))
+	h.m.consoleTick(context.Background())
+	if w := h.lastWarning(); w != "" {
+		t.Fatalf("the warning stayed after nothing was lost: %q", w)
+	}
+}
+
+func TestConsoleLostWarningStaysWithinWhatThePanelAccepts(t *testing.T) {
+	long := []string{}
+	for i := range 12 {
+		long = append(long, "lidza-app-a-very-long-application-name-"+strconv.Itoa(i)+"-web.service")
+	}
+	w := consoleLostWarning(long)
+	if len(w) > 256 || !strings.Contains(w, "and 9 more") {
+		t.Fatalf("%d characters: %q", len(w), w)
+	}
+	if got := consoleLostWarning([]string{"b.service", "a.service", "a.service"}); !strings.Contains(got, "a.service, b.service") || strings.Contains(got, "more") {
+		t.Fatalf("%q", got)
 	}
 }
