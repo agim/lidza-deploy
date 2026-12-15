@@ -11,6 +11,7 @@ import { Badge, Button, Card, ConfirmAction, EmptyState, ErrorBanner, Field, Loa
 import { ResourceDetailPage, ResourceIndexPage, ResourceName, visibleTabs } from '../components/resource';
 import { SummaryList } from '../components/SummaryList';
 import { RetainedResources } from '../components/RetainedResources';
+import { NewDatabaseDialog } from '../components/NewDatabaseDialog';
 import { ResourceList, type Column } from '../components/ResourceList';
 import { LiveProgress, type OperationProgress } from '../components/LiveProgress';
 import { BackupRetentionCard, DatabaseRetentionCard, type RetentionPolicy } from '../components/BackupRetention';
@@ -148,6 +149,7 @@ export function DatabasesPage() {
   ];
   return <ResourceIndexPage resource="databases" title="Databases" description="Every database the panel backs up, with its schedule and latest backup." count={data.length} loading={loading}
     actions={<Button onClick={load}><RefreshCw size={16} />Refresh</Button>}
+    primaryAction={<NewDatabaseDialog apps={apps} serverName={serverName} onCreated={load} />}
     notices={error ? <ErrorBanner>{error}</ErrorBanner> : undefined}
     list={use === 'unused' ? <RetainedResources serverID={server === 'all' ? undefined : server} appID={selected === 'all' ? undefined : selected} unused /> : undefined}
     filters={<><Field label="Show" className="toolbar-filter"><select aria-label="Show" value={use} onChange={event => setUse(event.target.value as 'all' | 'unused')}><option value="all">All databases</option><option value="unused">Unused (no application uses them)</option></select></Field><Field label="Server" className="toolbar-filter"><select aria-label="Server" value={server} onChange={event => setServer(event.target.value)}><option value="all">All servers</option>{servers.map(item => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}</select></Field><Field label="Application" className="toolbar-filter"><select aria-label="Application" value={selected} onChange={event => setSelected(event.target.value)}><option value="all">All applications</option>{apps.map(app => <option key={app.id}>{app.id}</option>)}</select></Field></>}

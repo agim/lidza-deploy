@@ -47,8 +47,8 @@ func (m *Manager) moveDatabaseTargetLocked(id string) (moveDatabaseTarget, error
 		return moveDatabaseTarget{ID: id, Database: d}, nil
 	}
 	for _, record := range m.data.NativeHostData {
-		if pg := record.Postgres; pg != nil && pg.Resource == id {
-			copy := *pg
+		if pg, found := record.postgresByResource(id); found {
+			copy := pg
 			return moveDatabaseTarget{ID: id, Database: d, Host: &copy}, nil
 		}
 	}
@@ -301,7 +301,7 @@ func (m *Manager) beginMoveRestore(id string) (moveDatabaseTarget, error) {
 	}
 	if target.Host != nil {
 		for appID, record := range m.data.NativeHostData {
-			if record.Postgres != nil && record.Postgres.Resource == id && m.nativeOperations[appID] {
+			if _, found := record.postgresByResource(id); found && m.nativeOperations[appID] {
 				return target, errors.New("wait for the application's active deployment")
 			}
 		}

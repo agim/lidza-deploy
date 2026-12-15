@@ -346,7 +346,7 @@ func (m *Manager) retainedNativeItemLocked(it *retainedItem) {
 			it.databases = append(it.databases, resource)
 		}
 	}
-	if pg := record.Postgres; pg != nil {
+	for _, pg := range record.postgresAll() {
 		it.host = append(it.host, RetainedComponent{Kind: "database", Name: pg.Name, Host: true})
 	}
 	if redis := record.Redis; redis != nil {
@@ -634,14 +634,16 @@ var retainedHostSize = func(ctx context.Context, m *Manager, app string, c Retai
 	}
 	switch c.Kind {
 	case "database":
-		if record.Postgres == nil {
+		all := record.postgresAll()
+		index := slices.IndexFunc(all, func(pg NativeHostPostgres) bool { return pg.Name == c.Name })
+		if index < 0 {
 			return 0, errors.New("no PostgreSQL database is recorded")
 		}
-		literal, err := pgQuoteLiteral(record.Postgres.Name)
+		literal, err := pgQuoteLiteral(all[index].Name)
 		if err != nil {
 			return 0, err
 		}
-		out, err := nativeHostDataHost(m).psql(ctx, record.Postgres.Port, "SELECT pg_catalog.pg_database_size(oid) FROM pg_catalog.pg_database WHERE datname = "+literal+";\n")
+		out, err := nativeHostDataHost(m).psql(ctx, all[index].Port, "SELECT pg_catalog.pg_database_size(oid) FROM pg_catalog.pg_database WHERE datname = "+literal+";\n")
 		if err != nil {
 			return 0, err
 		}

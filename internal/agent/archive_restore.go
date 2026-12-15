@@ -461,7 +461,7 @@ func (m *Manager) restoreHostData(ctx context.Context, id string, account Native
 		return nil
 	}
 	h := nativeHostDataHost(m)
-	if pg := record.Postgres; pg != nil {
+	for _, pg := range record.postgresAll() {
 		script, err := renderNativePGLoginSQL(pg.Name, true)
 		if err != nil {
 			return err
@@ -492,9 +492,7 @@ func (m *Manager) restoreHostData(ctx context.Context, id string, account Native
 		}
 	}
 	return m.updateHostDataRecord(id, func(r *NativeHostDataRecord) {
-		if r.Postgres != nil {
-			r.Postgres.Ready = true
-		}
+		r.eachPostgres(func(pg *NativeHostPostgres) { pg.Ready = true })
 		if r.ClickHouse != nil {
 			r.ClickHouse.Ready = true
 		}

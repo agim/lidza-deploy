@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,16 +14,21 @@ import (
 // NativeHostDataView is the panel's Data & Storage summary for one created
 // application. It never contains a password or connection URL.
 type NativeHostDataView struct {
-	AppID      string                    `json:"app_id"`
-	Postgres   *NativeHostPostgresView   `json:"postgres,omitempty"`
-	Redis      *NativeHostRedisView      `json:"redis,omitempty"`
-	ClickHouse *NativeHostClickHouseView `json:"clickhouse,omitempty"`
+	AppID    string                  `json:"app_id"`
+	Postgres *NativeHostPostgresView `json:"postgres,omitempty"`
+	// ExtraPostgres are the additional databases, each with the variable
+	// that carries its URL.
+	ExtraPostgres []NativeHostPostgresView  `json:"extra_postgres,omitempty"`
+	Redis         *NativeHostRedisView      `json:"redis,omitempty"`
+	ClickHouse    *NativeHostClickHouseView `json:"clickhouse,omitempty"`
 	// Plugins are the services plugins provide for the application.
 	Plugins []NativeHostPluginView `json:"plugins,omitempty"`
 }
 
 type NativeHostPostgresView struct {
-	Engine        string       `json:"engine"` // postgresql
+	Engine string `json:"engine"` // postgresql
+	// EnvKey is the variable an additional database's URL is in.
+	EnvKey        string       `json:"env_key,omitempty"`
 	Version       int          `json:"version"`
 	Cluster       string       `json:"cluster"`
 	Port          int          `json:"port"`
@@ -77,7 +84,7 @@ func (m *Manager) nativeHostDataView(ctx context.Context, id string) (NativeHost
 		return view, errors.New("no data services are provisioned for this application")
 	}
 	h := nativeHostDataHost(m)
-	if pg := record.Postgres; pg != nil {
+	postgresView := func(pg NativeHostPostgres) *NativeHostPostgresView {
 		v := &NativeHostPostgresView{Engine: "postgresql", Version: pg.Major, Cluster: pg.Cluster, Port: pg.Port, Database: pg.Name, Role: pg.Name, Resource: pg.Resource, Ready: pg.Ready}
 		m.mu.Lock()
 		d, exists := m.data.Databases[pg.Resource]
@@ -105,7 +112,15 @@ func (m *Manager) nativeHostDataView(ctx context.Context, id string) (NativeHost
 				v.MeasureError = "database size is unavailable"
 			}
 		}
-		view.Postgres = v
+		return v
+	}
+	if pg := record.Postgres; pg != nil {
+		view.Postgres = postgresView(*pg)
+	}
+	for _, key := range slices.Sorted(maps.Keys(record.ExtraPostgres)) {
+		v := postgresView(record.ExtraPostgres[key])
+		v.EnvKey = key
+		view.ExtraPostgres = append(view.ExtraPostgres, *v)
 	}
 	if redis := record.Redis; redis != nil {
 		v := &NativeHostRedisView{Engine: "redis", Unit: redis.Unit, Ready: redis.Ready, Socket: redis.Socket, MaxMemoryBytes: int64(redis.MaxMemoryMiB) << 20, Persistence: "append-only file and snapshots in the application's shared/redis directory", Backup: "not separately backed up; the files stay with the application's shared directory"}

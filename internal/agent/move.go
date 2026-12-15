@@ -557,6 +557,12 @@ func (m *Manager) nativeMoveSource(id string) (MoveSource, error) {
 		}
 		s.Databases = append(s.Databases, entry)
 	}
+	if len(record.ExtraPostgres) > 0 {
+		// A move recreates the application with one database and copies that
+		// one; an additional database would be left behind with its variable
+		// pointing at the old server.
+		s.Blockers = append(s.Blockers, "This application has additional databases ("+strings.Join(slices.Sorted(maps.Keys(record.ExtraPostgres)), ", ")+"). Moving an application with additional databases is not supported yet.")
+	}
 	s.Redis = record.Redis != nil
 	if s.Redis {
 		s.CacheMode = "host"

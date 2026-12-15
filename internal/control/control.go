@@ -578,6 +578,7 @@ func (c *Control) routes(handle func(string, http.HandlerFunc)) {
 	handle("GET /api/control/servers/{server}/retained-resources", c.serverRetained)
 	handle("DELETE /api/control/servers/{server}/retained-resources/{id}", c.removeRetained)
 	handle("POST /api/control/apps/{id}/database", c.configureDatabase)
+	handle("POST /api/control/apps/{id}/databases", c.addAppDatabase)
 	handle("POST /api/control/apps/{id}/database/{action}", c.databaseAction)
 	handle("PATCH /api/control/apps/{id}/backups", c.backupPolicy)
 	handle("GET /api/control/servers/{server}/databases/{id}/backups/{backup}", c.downloadBackup)

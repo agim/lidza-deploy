@@ -90,9 +90,13 @@ func (c NativeHostDataConfig) validate() error {
 // with the agent key in addition to the sealed state file, so a record that
 // is copied, logged or returned by mistake never carries a usable secret.
 type NativeHostDataRecord struct {
-	Postgres   *NativeHostPostgres   `json:"postgres,omitempty"`
-	Redis      *NativeHostRedis      `json:"redis,omitempty"`
-	ClickHouse *NativeHostClickHouse `json:"clickhouse,omitempty"`
+	Postgres *NativeHostPostgres `json:"postgres,omitempty"`
+	// ExtraPostgres are additional PostgreSQL databases of the application,
+	// by the environment variable that carries each one's URL
+	// (native_hostdata_extra.go).
+	ExtraPostgres map[string]NativeHostPostgres `json:"extra_postgres,omitempty"`
+	Redis         *NativeHostRedis              `json:"redis,omitempty"`
+	ClickHouse    *NativeHostClickHouse         `json:"clickhouse,omitempty"`
 	// Plugins are the services plugins provide for the application, by
 	// service name.
 	Plugins map[string]NativeHostPlugin `json:"plugins,omitempty"`
@@ -365,6 +369,7 @@ func (m *Manager) updateHostDataRecord(id string, change func(*NativeHostDataRec
 		next.ClickHouse = &copy
 	}
 	next.Plugins = maps.Clone(previous.Plugins)
+	next.ExtraPostgres = maps.Clone(previous.ExtraPostgres)
 	change(&next)
 	if len(next.Plugins) == 0 {
 		next.Plugins = nil
@@ -373,7 +378,7 @@ func (m *Manager) updateHostDataRecord(id string, change func(*NativeHostDataRec
 	if m.data.NativeHostData == nil {
 		m.data.NativeHostData = map[string]NativeHostDataRecord{}
 	}
-	if next.Postgres == nil && next.Redis == nil && next.ClickHouse == nil && len(next.Plugins) == 0 {
+	if next.Postgres == nil && len(next.ExtraPostgres) == 0 && next.Redis == nil && next.ClickHouse == nil && len(next.Plugins) == 0 {
 		delete(m.data.NativeHostData, id)
 	} else {
 		m.data.NativeHostData[id] = next
@@ -401,7 +406,18 @@ func (m *Manager) hostDataRecord(id string) (NativeHostDataRecord, bool) {
 // password, cluster and resource; it never moves a database to another
 // cluster.
 func (m *Manager) provisionNativePostgres(ctx context.Context, h nativeHostData, id string, backup BackupPolicy) (string, string, error) {
+	return m.provisionNativePostgresFor(ctx, h, id, "DATABASE_URL", backup)
+}
+
+// provisionNativePostgresFor provisions the application's primary database
+// (key DATABASE_URL) or an additional one whose URL the application reads
+// from key.
+func (m *Manager) provisionNativePostgresFor(ctx context.Context, h nativeHostData, id, key string, backup BackupPolicy) (string, string, error) {
+	primary := key == "DATABASE_URL"
 	name, err := nativePGName(id)
+	if err == nil && !primary {
+		name, err = nativeExtraPGName(id, key)
+	}
 	if err != nil {
 		return "", "", err
 	}
@@ -417,7 +433,8 @@ func (m *Manager) provisionNativePostgres(ctx context.Context, h nativeHostData,
 	var cluster pgCluster
 	password := nativeRandomSecret()
 	resource := nativeHostResourceID(id)
-	if existing := record.Postgres; existing != nil {
+	existing, found := record.postgresFor(key)
+	if found {
 		if password, err = m.unsealHostSecret(existing.Password); err != nil {
 			return "", "", err
 		}
@@ -426,17 +443,25 @@ func (m *Manager) provisionNativePostgres(ctx context.Context, h nativeHostData,
 			return "", "", fmt.Errorf("the application's PostgreSQL cluster %s on port %d is unavailable: %w", existing.Cluster, existing.Port, err)
 		}
 		resource = existing.Resource
-	} else if cluster, err = h.ensurePostgres(ctx); err != nil {
-		return "", "", err
+	} else if primary || record.Postgres == nil {
+		if cluster, err = h.ensurePostgres(ctx); err != nil {
+			return "", "", err
+		}
+	} else {
+		// An additional database lives in the cluster of the primary one.
+		clusters, _ := h.listClusters(ctx)
+		if cluster, err = chooseNativePGCluster(clusters, record.Postgres.Major, record.Postgres.Port); err != nil {
+			return "", "", fmt.Errorf("the application's PostgreSQL cluster %s on port %d is unavailable: %w", record.Postgres.Cluster, record.Postgres.Port, err)
+		}
 	}
 	sealed, err := m.sealHostSecret(password)
 	if err != nil {
 		return "", "", err
 	}
-	pg := NativeHostPostgres{Cluster: cluster.ID(), Major: cluster.Major, Port: cluster.Port, Name: name, Resource: resource, Password: sealed, Ready: record.Postgres != nil && record.Postgres.Ready}
+	pg := NativeHostPostgres{Cluster: cluster.ID(), Major: cluster.Major, Port: cluster.Port, Name: name, Resource: resource, Password: sealed, Ready: found && existing.Ready}
 	// Record the credential before it exists on the server, so an
 	// interrupted provisioning is repaired or released with the same secret.
-	if err = m.updateHostDataRecord(id, func(r *NativeHostDataRecord) { r.Postgres = &pg }); err != nil {
+	if err = m.updateHostDataRecord(id, func(r *NativeHostDataRecord) { r.putPostgres(key, pg) }); err != nil {
 		return "", "", err
 	}
 	salt := make([]byte, 16)
@@ -461,7 +486,11 @@ func (m *Manager) provisionNativePostgres(ctx context.Context, h nativeHostData,
 		return "", "", err
 	}
 	raw := nativePGURL(name, password, cluster.Port)
-	policy := NativeDatabasePolicy{Enabled: true, AppID: id, EnvironmentKey: "DATABASE_URL", Roles: []string{"primary"}, Host: "127.0.0.1", Port: fmt.Sprint(cluster.Port),
+	roles := []string{"primary"}
+	if !primary {
+		roles = []string{"secondary"}
+	}
+	policy := NativeDatabasePolicy{Enabled: true, AppID: id, EnvironmentKey: key, Roles: roles, Host: "127.0.0.1", Port: fmt.Sprint(cluster.Port),
 		ConfigSHA256: nativeHostDataPolicyDigest(cluster.ID(), cluster.Port, name), PostgresMajor: cluster.Major, DumpSHA256: digest, Backup: backup}
 	if err = validateNativeDatabasePolicy(resource, policy); err != nil {
 		return "", "", err
@@ -476,13 +505,7 @@ func (m *Manager) provisionNativePostgres(ctx context.Context, h nativeHostData,
 // An existing resource keeps its backups and the schedule set since.
 func (m *Manager) registerHostDatabase(id, resource, raw string, policy NativeDatabasePolicy) error {
 	return m.registerHostResource(id, resource, raw, policy, func(r *NativeHostDataRecord) bool {
-		if r.Postgres == nil || r.Postgres.Resource != resource {
-			return false
-		}
-		pg := *r.Postgres
-		pg.Ready = true
-		r.Postgres = &pg
-		return true
+		return r.updatePostgres(resource, func(pg *NativeHostPostgres) { pg.Ready = true })
 	})
 }
 
@@ -549,8 +572,13 @@ func (m *Manager) hostDataHBAEntries(port int, except string) []nativeHBAEntry {
 	defer m.mu.Unlock()
 	entries := []nativeHBAEntry{}
 	for id, record := range m.data.NativeHostData {
-		if id != except && record.Postgres != nil && record.Postgres.Port == port {
-			entries = append(entries, nativeHBAEntry{Role: record.Postgres.Name, Database: record.Postgres.Name})
+		if id == except {
+			continue
+		}
+		for _, pg := range record.postgresAll() {
+			if pg.Port == port {
+				entries = append(entries, nativeHBAEntry{Role: pg.Name, Database: pg.Name})
+			}
 		}
 	}
 	return append(entries, m.moveReplicationHBAEntriesLocked(port)...)
@@ -621,7 +649,10 @@ func releaseNativeHostDataRecord(ctx context.Context, m *Manager, id string, fin
 	if err := m.releasePluginServices(ctx, id, record, finalBackup); err != nil {
 		return err
 	}
-	if pg := record.Postgres; pg != nil {
+	// Additional databases first, the primary one last.
+	all := record.postgresAll()
+	slices.Reverse(all)
+	for _, pg := range all {
 		m.mu.Lock()
 		d, exists := m.data.Databases[pg.Resource]
 		binding, bound := m.data.NativeDatabases[pg.Resource]
@@ -644,10 +675,11 @@ func releaseNativeHostDataRecord(ctx context.Context, m *Manager, id string, fin
 		if _, err = h.psql(ctx, pg.Port, script); err != nil {
 			return errors.New("dropping the application's PostgreSQL database failed; retry the removal")
 		}
-		if err = h.ensureHBA(ctx, pg.Port, m.hostDataHBAEntries(pg.Port, id)); err != nil {
+		resource := pg.Resource
+		if err = m.updateHostDataRecord(id, func(r *NativeHostDataRecord) { r.dropPostgres(resource) }); err != nil {
 			return err
 		}
-		if err = m.updateHostDataRecord(id, func(r *NativeHostDataRecord) { r.Postgres = nil }); err != nil {
+		if err = h.ensureHBA(ctx, pg.Port, m.hostDataHBAEntries(pg.Port, "")); err != nil {
 			return err
 		}
 	}
@@ -720,10 +752,13 @@ func (m *Manager) nativeHostDataBoundLocked(resource string, p NativeDatabasePol
 		return ch != nil && ch.Ready && ch.Resource == resource && ch.Name == p.ClickHouseDatabase && p.ConfigSHA256 == nativeHostClickHouseDigest(ch.HTTPPort, ch.Name) &&
 			p.Host == "127.0.0.1" && p.Port == strconv.Itoa(ch.HTTPPort) && validateNativeDatabasePolicy(resource, p) == nil
 	}
-	if !ok || record.Postgres == nil {
+	if !ok {
 		return false
 	}
-	pg := record.Postgres
+	pg, found := record.postgresByResource(resource)
+	if !found {
+		return false
+	}
 	return pg.Ready && pg.Resource == resource && p.ConfigSHA256 == nativeHostDataPolicyDigest(pg.Cluster, pg.Port, pg.Name) &&
 		p.PostgresMajor == pg.Major && p.Port == fmt.Sprint(pg.Port) && p.Host == "127.0.0.1" && validateNativeDatabasePolicy(resource, p) == nil
 }
@@ -748,14 +783,20 @@ func (m *Manager) nativeHostDataSource(p NativeDatabasePolicy) (raw string, mana
 		}
 		return nativeClickHouseResourceURL(ch.Name, ch.HTTPPort), true, nil
 	}
-	if !ok || record.Postgres == nil || p.ConfigSHA256 != nativeHostDataPolicyDigest(record.Postgres.Cluster, record.Postgres.Port, record.Postgres.Name) {
+	if !ok {
 		return "", false, nil
 	}
-	password, err := m.unsealHostSecret(record.Postgres.Password)
-	if err != nil {
-		return "", true, err
+	for _, pg := range record.postgresAll() {
+		if p.ConfigSHA256 != nativeHostDataPolicyDigest(pg.Cluster, pg.Port, pg.Name) {
+			continue
+		}
+		password, err := m.unsealHostSecret(pg.Password)
+		if err != nil {
+			return "", true, err
+		}
+		return nativePGURL(pg.Name, password, pg.Port), true, nil
 	}
-	return nativePGURL(record.Postgres.Name, password, record.Postgres.Port), true, nil
+	return "", false, nil
 }
 
 // nativeCreatedNeverReleased reports whether id is an application this agent
@@ -829,8 +870,10 @@ func retainNativeHostData(ctx context.Context, m *Manager, id string, origin *Re
 // PostgreSQL and ClickHouse databases.
 func (r NativeHostDataRecord) databaseResources() []string {
 	out := []string{}
-	if r.Postgres != nil && r.Postgres.Resource != "" {
-		out = append(out, r.Postgres.Resource)
+	for _, pg := range r.postgresAll() {
+		if pg.Resource != "" {
+			out = append(out, pg.Resource)
+		}
 	}
 	if r.ClickHouse != nil && r.ClickHouse.Resource != "" {
 		out = append(out, r.ClickHouse.Resource)

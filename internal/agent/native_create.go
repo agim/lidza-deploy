@@ -815,7 +815,7 @@ func (m *Manager) clearLeftoverNativeData(ctx context.Context, id string) (note 
 		}
 		// A record with nothing left in it is forgotten.
 		m.mu.Lock()
-		if r, exists := m.data.NativeHostData[id]; exists && r.Postgres == nil && r.Redis == nil && r.ClickHouse == nil && len(r.Plugins) == 0 {
+		if r, exists := m.data.NativeHostData[id]; exists && r.Postgres == nil && len(r.ExtraPostgres) == 0 && r.Redis == nil && r.ClickHouse == nil && len(r.Plugins) == 0 {
 			delete(m.data.NativeHostData, id)
 			if err := m.save(); err != nil {
 				m.data.NativeHostData[id] = r

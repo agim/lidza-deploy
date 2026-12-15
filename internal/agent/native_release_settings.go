@@ -261,6 +261,11 @@ func (m *Manager) saveNativeReleaseSettings(a NativeApplication, p SettingsPatch
 		if nativeReleaseHostKey(key) {
 			return nil, policy, fmt.Errorf("%s is managed by the host", key)
 		}
+		if record, ok := m.hostDataRecord(a.ID); ok {
+			if _, extra := record.ExtraPostgres[key]; extra {
+				return nil, policy, fmt.Errorf("%s carries the URL of a database added for this application and is managed with it", key)
+			}
+		}
 		if value != nil {
 			if err := railsMasterKeyProblem(key, *value); err != nil {
 				return nil, policy, err

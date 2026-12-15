@@ -483,7 +483,7 @@ func (m *Manager) archiveDisableHostLogins(ctx context.Context, archiveID string
 		return nil
 	}
 	h := nativeHostDataHost(m)
-	if pg := record.Postgres; pg != nil {
+	for _, pg := range record.postgresAll() {
 		script, err := renderNativePGLoginSQL(pg.Name, false)
 		if err != nil {
 			return err
@@ -510,9 +510,7 @@ func (m *Manager) archiveDisableHostLogins(ctx context.Context, archiveID string
 	}
 	// Not ready: no backup or release uses the databases while archived.
 	return m.updateHostDataRecord(a.AppID, func(r *NativeHostDataRecord) {
-		if r.Postgres != nil {
-			r.Postgres.Ready = false
-		}
+		r.eachPostgres(func(pg *NativeHostPostgres) { pg.Ready = false })
 		if r.ClickHouse != nil {
 			r.ClickHouse.Ready = false
 		}

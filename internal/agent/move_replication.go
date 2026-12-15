@@ -614,8 +614,8 @@ func (m *Manager) moveReplicationHBAEntriesLocked(port int) []nativeHBAEntry {
 	entries := []nativeHBAEntry{}
 	for id, record := range m.data.MoveReplications {
 		for appID, host := range m.data.NativeHostData {
-			if host.Postgres != nil && host.Postgres.Resource == id && host.Postgres.Port == port && appID != "" {
-				entries = append(entries, nativeHBAEntry{Role: record.Role, Database: host.Postgres.Name})
+			if pg, found := host.postgresByResource(id); found && pg.Port == port && appID != "" {
+				entries = append(entries, nativeHBAEntry{Role: record.Role, Database: pg.Name})
 			}
 		}
 	}
