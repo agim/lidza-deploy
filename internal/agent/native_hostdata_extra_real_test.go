@@ -128,6 +128,13 @@ func TestAnApplicationGetsAnAdditionalDatabaseOnARealServer(t *testing.T) {
 				t.Fatalf("two variables share a database name: %v", err)
 			}
 
+			// A deployment backs up at most four databases of an application.
+			if _, err := m.addNativeDatabaseTo(ctx, "shop", "CACHE_DATABASE_URL", policy); err != nil {
+				t.Fatalf("a fourth database: %v", err)
+			}
+			if _, err := m.addNativeDatabaseTo(ctx, "shop", "CABLE_DATABASE_URL", policy); err == nil || !strings.Contains(err.Error(), "cannot get another") {
+				t.Fatalf("a fifth database was created: %v", err)
+			}
 			// Removing the application's data removes every database.
 			if err := releaseNativeHostDataRecord(ctx, m, "shop", false); err != nil {
 				t.Fatal(err)

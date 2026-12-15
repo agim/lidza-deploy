@@ -93,7 +93,7 @@ func (m *Manager) backupBeforeNativeRailsRelease(ctx context.Context, appID stri
 		}
 	}
 	m.mu.Unlock()
-	if len(resources) == 0 || len(resources) > 4 || len(required) > 0 {
+	if len(resources) == 0 || len(resources) > nativeDatabasesPerApp || len(required) > 0 {
 		return nil, errors.New("native release has unprotected database roles; current release retained")
 	}
 	slices.Sort(skipped)

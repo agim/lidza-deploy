@@ -117,6 +117,10 @@ func (r *NativeHostDataRecord) dropPostgres(resource string) {
 	}
 }
 
+// nativeDatabasesPerApp is how many protected databases one application can
+// have: the pre-release backup refuses more.
+const nativeDatabasesPerApp = 4
+
 var nativeExtraSuffix = regexp.MustCompile(`[^a-z0-9]+`)
 
 // nativeExtraPGName is the role and database name of an additional
@@ -232,6 +236,21 @@ func (m *Manager) addNativeDatabaseTo(ctx context.Context, id, key string, polic
 	for other, pg := range record.ExtraPostgres {
 		if other != key && pg.Name == name {
 			return out, fmt.Errorf("%s would get the same database name as %s (%s); choose a variable whose first ten characters differ", key, other, name)
+		}
+	}
+	if !provisioned {
+		// A release backs up at most four databases of an application
+		// (native_database_gate.go); one more would stop its deployments.
+		m.mu.Lock()
+		bound := 0
+		for _, binding := range m.data.NativeDatabases {
+			if binding.Policy.AppID == id {
+				bound++
+			}
+		}
+		m.mu.Unlock()
+		if bound >= nativeDatabasesPerApp {
+			return out, fmt.Errorf("this application already has %d databases, the most a deployment backs up; it cannot get another", bound)
 		}
 	}
 	h := nativeHostDataHost(m)
