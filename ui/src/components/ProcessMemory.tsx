@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useId, useState } from 'react';
 import { get, put } from '../lib/api';
 import { useToast } from './ToastProvider';
 import { Button, ErrorBanner } from './ui';
+import { formatBytes } from '../lib/format';
 
 interface MemoryView { memory_mib: number; default_mib: number; min_mib: number; max_mib: number; host_mib?: number; processes: string[]; supported: boolean; reason?: string; apply?: { message?: string } }
 
@@ -43,11 +44,11 @@ export function ProcessMemory({ appID, disabled }: { appID: string; disabled?: b
   return <form className="resource-setting process-memory" onSubmit={submit} aria-label="Memory per process">
     <div><strong>Memory per process</strong>
       <p className="muted-copy">{view.supported
-        ? `Each of ${view.processes.join(', ') || 'its processes'} may use ${mib(view.memory_mib)} (${mib(total)} together)${view.host_mib ? ` of the server's ${mib(view.host_mib)}` : ''}. A process that needs more is stopped by the server and restarted. Saving restarts the application.`
+        ? `Each process${view.processes.length ? ` (${view.processes.join(', ')})` : ''} may use ${mib(view.memory_mib)} (${mib(total)} together)${view.host_mib ? ` of the server's ${formatBytes(view.host_mib * 1024 * 1024)}` : ''}. A process that needs more is stopped by the server and restarted. Saving restarts the application.`
         : view.reason}</p>
       {error && <ErrorBanner>{error}</ErrorBanner>}
     </div>
-    {view.supported && <div className="cluster"><label htmlFor={field} className="sr-only">Memory per process in MiB</label><select id={field} value={value} disabled={disabled || busy} onChange={event => setValue(event.target.value)}>
+    {view.supported && <div className="process-memory-control"><label htmlFor={field} className="sr-only">Memory per process in MiB</label><select id={field} value={value} disabled={disabled || busy} onChange={event => setValue(event.target.value)}>
       {[...new Set([512, 1024, 1536, 2048, 3072, 4096, 6144, 8192, view.memory_mib])].filter(item => item >= view.min_mib && item <= view.max_mib && (!view.host_mib || item <= view.host_mib)).sort((a, b) => a - b).map(item => <option key={item} value={item}>{mib(item)}{item === view.default_mib ? ' (default)' : ''}</option>)}
     </select><Button type="submit" disabled={disabled || busy || chosen === view.memory_mib} pending={busy}>Save</Button></div>}
   </form>;

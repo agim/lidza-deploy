@@ -223,6 +223,36 @@ suite('applications', [
     },
   },
   {
+    name: 'processes: memory per process fits a phone and saves',
+    widths: [320, 390, 1440],
+    async run({ page, open, state }) {
+      const native = { ...state.apps[0], native: { id: 'portal', name: 'portal', runtime: 'rails', services: ['lidza-app-portal-web.service', 'lidza-app-portal-jobs.service'] } };
+      await page.route('**/api/control/apps', route => route.request().method() === 'GET' ? route.fulfill({ json: [native, ...state.apps.slice(1)] }) : route.fallback());
+      const puts = [];
+      let memory = 1024;
+      await page.route('**/api/control/native-apps/portal/memory', route => {
+        if (route.request().method() === 'PUT') { memory = route.request().postDataJSON().memory_mib; puts.push(memory); }
+        return route.fulfill({ json: { memory_mib: memory, default_mib: 1024, min_mib: 256, max_mib: 65536, host_mib: 32095, processes: ['web', 'jobs'], supported: true, ...(puts.length ? { apply: { message: 'Settings saved. Restarting the application with them.' } } : {}) } });
+      });
+      await open('/console/applications/portal/processes');
+      const form = page.getByRole('form', { name: 'Memory per process' });
+      await form.getByText(/of the server's 31\.3 GiB/).waitFor();
+      const width = page.viewportSize().width;
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert(overflow <= 0, `the page scrolls sideways by ${overflow}px at ${width}px`);
+      for (const control of [form.getByLabel('Memory per process in MiB'), form.getByRole('button', { name: 'Save' })]) {
+        const box = await control.boundingBox();
+        assert(box && box.x >= 0 && box.x + box.width <= width, `${await control.evaluate(node => node.tagName)} sits outside the screen at ${width}px: ${JSON.stringify(box)}`);
+      }
+      if (process.env.TEST_SHOT_DIR) await form.screenshot({ path: `${process.env.TEST_SHOT_DIR}/process-memory-${width}.png` });
+      await form.getByLabel('Memory per process in MiB').selectOption('3072');
+      await form.getByRole('button', { name: 'Save' }).click();
+      await until(() => puts.length === 1, 'the save request');
+      assert.equal(puts[0], 3072);
+      await form.getByText(/may use 3 GiB \(6 GiB together\)/).waitFor();
+    },
+  },
+  {
     name: 'domains: a native site sets its security response headers',
     widths: [390, 1440],
     async run({ page, open }) {

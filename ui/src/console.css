@@ -907,3 +907,13 @@ html { scroll-padding-top: 84px; }
 .env-need code { overflow-wrap: anywhere; }
 .env-needs details > summary { cursor: pointer; color: var(--muted-foreground, inherit); }
 .env-needs details[open] > summary { margin-bottom: var(--space-2); }
+
+/* Memory per process: the text wraps beside the size and Save; on a phone they go below it. */
+.process-memory { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.process-memory > div { min-width: 0; }
+.process-memory-control { display: flex; gap: var(--space-2); align-items: center; }
+@media (max-width: 640px) {
+  .process-memory { grid-template-columns: minmax(0, 1fr); }
+  .process-memory-control { width: 100%; }
+  .process-memory-control > select { flex: 1 1 auto; min-width: 0; }
+}

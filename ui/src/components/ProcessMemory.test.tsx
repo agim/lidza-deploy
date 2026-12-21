@@ -14,7 +14,7 @@ it('raises the memory of every process and says the application restarts', async
   api.get.mockResolvedValue(view);
   api.put.mockResolvedValue({ ...view, memory_mib: 2048, apply: { message: 'Settings saved. Restarting the application with them.' } });
   render(<ProcessMemory appID="budget" />);
-  expect(await screen.findByText(/Each of web, jobs may use 1 GiB \(2 GiB together\) of the server's 32 GiB/)).toBeInTheDocument();
+  expect(await screen.findByText(/Each process \(web, jobs\) may use 1 GiB \(2 GiB together\) of the server's 32\.0 GiB/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Memory per process in MiB'), { target: { value: '2048' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
