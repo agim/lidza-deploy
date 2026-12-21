@@ -158,7 +158,7 @@ func (c *Control) nativeAppRoute(w http.ResponseWriter, r *http.Request) {
 		input = in
 	} else if r.PathValue("action") == "logs" {
 		path += "/logs?unit=" + url.QueryEscape(r.URL.Query().Get("unit"))
-	} else if action := r.PathValue("action"); action == "data" || action == "processes" || action == "response-headers" {
+	} else if action := r.PathValue("action"); action == "data" || action == "processes" || action == "response-headers" || action == "memory" {
 		// Data services provisioned on the host, per-unit usage, and the
 		// response headers the server adds for the application.
 		path += "/" + action
@@ -252,4 +252,29 @@ func nativeUnsupportedReason(pattern, feature string) string {
 		return "generating a master key for a container release" + suffix + "; set it under Environment"
 	}
 	return "this action manages the container runtime and" + suffix + "; use its service and release actions instead"
+}
+
+// nativeMemory changes the memory each process of a native application may
+// use (agent: native_memory.go); the agent rewrites its services and
+// restarts it.
+func (c *Control) nativeMemory(w http.ResponseWriter, r *http.Request) {
+	a, found := c.app(r.PathValue("id"))
+	if !found || a.Native == nil {
+		http.NotFound(w, r)
+		return
+	}
+	var in struct {
+		MemoryMiB int `json:"memory_mib"`
+	}
+	if err := agent.Decode(w, r, &in); err != nil {
+		agent.Fail(w, 400, err)
+		return
+	}
+	var out agent.NativeMemoryView
+	if err := c.agentCall(r, a.ServerID, http.MethodPut, "/v1/native/apps/"+url.PathEscape(a.ID)+"/memory", in, &out); err != nil {
+		failAgent(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	agent.JSON(w, 200, out)
 }

@@ -23,6 +23,7 @@ import (
 var lockedMoveRoutes = []string{
 	"POST /api/control/native-apps/{id}/services/{unit}/{action}",
 	"PUT /api/control/native-apps/{id}/response-headers",
+	"PUT /api/control/native-apps/{id}/memory",
 	"POST /api/control/apps/{id}/apply-defaults",
 	"POST /api/control/apps/{id}/databases",
 	"PUT /api/control/apps/{id}/previews",

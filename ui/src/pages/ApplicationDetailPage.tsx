@@ -91,7 +91,7 @@ export function ApplicationDetailPage({ appID, tab }: { appID: string; tab: stri
     {app && tab === 'domains' && <AppDomainsTab appID={appID} />}
     {app && tab === 'data' && <AppDataTab appID={appID} />}
     {app && tab === 'backups' && <AppBackupsTab appID={appID} />}
-    {app && tab === 'processes' && <ApplicationProcesses appID={appID} />}
+    {app && tab === 'processes' && <ApplicationProcesses appID={appID} native={Boolean(app.native) && !app.observed} />}
     {app && tab === 'move' && <Card><SectionHeader title="Move to another server" description="Copies the application, its data and hostnames to another server while it keeps serving, then switches over at the final sync." /><MigrationPlan appID={app.id} serverID={app.server_id} servers={servers} held={moveActive(app.move)} onChanged={refresh} defaultOpen /></Card>}
     {app && tab === 'settings' && <AppSettingsTab appID={appID} />}
   </ResourceDetailPage>;

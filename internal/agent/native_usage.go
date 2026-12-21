@@ -255,6 +255,7 @@ func (m *Manager) nativeServiceUsage(ctx context.Context, id string) (NativeProc
 }
 
 func (m *Manager) nativeUsageRoutes(mux *http.ServeMux) {
+	m.nativeMemoryRoutes(mux)
 	mux.HandleFunc("GET /v1/native/apps/{id}/processes", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()

@@ -88,6 +88,8 @@ var settingsFieldEffects = map[string]settingsEffect{
 	"toolchains":      effectDeploy,
 	// Read when processes start.
 	"database_bindings": effectRestart,
+	// The memory cap of each process is set when it starts.
+	"process_memory": effectRestart,
 	// Served by the agent or the web server as soon as they are saved.
 	"additional_domains":   effectImmediate,
 	"customer_hosts":       effectImmediate,

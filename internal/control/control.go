@@ -520,6 +520,7 @@ func (c *Control) routes(handle func(string, http.HandlerFunc)) {
 	handle("GET /api/control/native-apps/{id}/{action}", c.nativeAppRoute)
 	handle("POST /api/control/native-apps/{id}/services/{unit}/{action}", c.nativeAppRoute)
 	handle("PUT /api/control/native-apps/{id}/response-headers", c.nativeResponseHeaders)
+	handle("PUT /api/control/native-apps/{id}/memory", c.nativeMemory)
 	handle("POST /api/control/observed-apps", c.importObservedApplications)
 	handle("GET /api/control/application-defaults", c.applicationDefaults)
 	handle("GET /api/control/apps/{id}/migration-plan", c.migrationPlan)
