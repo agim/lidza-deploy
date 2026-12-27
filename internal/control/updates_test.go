@@ -1,8 +1,10 @@
 package control
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -407,5 +409,75 @@ func TestPreparedUpdatePlanExplainsTheQueue(t *testing.T) {
 	}
 	if got[1].Message != "Waits for Alpha to finish updating; the control panel's host updates last" || !got[1].Local {
 		t.Fatalf("panel host: %+v", got[1])
+	}
+}
+
+// An offline server does not hold the rollout: the reachable servers and
+// then the control panel's host update, and the offline one is asked again
+// on every tick and updated once it answers.
+func TestAnUnreachableServerDoesNotHoldTheUpdate(t *testing.T) {
+	token := strings.Repeat("a", 32)
+	cfg := Config{PublicURL: "https://deploy.example", User: "operator@example.com", Password: strings.Repeat("p", 20), DataDir: t.TempDir(), Key: []byte(strings.Repeat("k", 32)),
+		Servers: []Server{{ID: "local", Name: "GUI", URL: "http://127.0.0.1:9090", Token: token}, {ID: "away", Name: "Away", URL: "https://away.example", Token: token}, {ID: "beta", Name: "Beta", URL: "https://beta.example", Token: token}}}
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.releaseCheck = func(*http.Request) (string, error) { return "v0.2.15", nil }
+	offline := true
+	current := map[string]string{}
+	posts := []string{}
+	c.client = &http.Client{Transport: updateTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "away.example" && offline {
+			return nil, errors.New("no route to host")
+		}
+		body := `{"current":"` + cmp.Or(current[r.URL.Host], "v0.2.14") + `","state":"idle","supported":true}`
+		if r.Method == "POST" {
+			posts = append(posts, r.URL.Host)
+			current[r.URL.Host] = "v0.2.15"
+			body = `{"status":"queued"}`
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	tick := func() {
+		t.Helper()
+		if err := c.updateTick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := func(id string) UpdateTarget {
+		for _, t := range c.updateSettingsSnapshot().Targets {
+			if t.ServerID == id {
+				return t
+			}
+		}
+		return UpdateTarget{}
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/control/updates/install", strings.NewReader(`{}`))
+	r.SetPathValue("action", "install")
+	c.updates(w, r)
+	if w.Code != 202 {
+		t.Fatal(w.Code, w.Body)
+	}
+	for i := 0; i < 8 && target("local").State != "succeeded"; i++ {
+		tick()
+	}
+	if got := target("away"); got.State != "waiting" || got.Message != updateUnreachable {
+		t.Fatalf("offline server: %+v", got)
+	}
+	if target("beta").State != "succeeded" || target("local").State != "succeeded" || !slices.Contains(posts, "beta.example") || !slices.Contains(posts, "127.0.0.1:9090") {
+		t.Fatalf("the reachable servers were held: beta %+v, panel %+v, posts %v", target("beta"), target("local"), posts)
+	}
+	if strings.Contains(target("local").Message, "Away") {
+		t.Fatalf("the panel host still waits for the offline server: %q", target("local").Message)
+	}
+	// It comes back and is updated on the next ticks.
+	offline = false
+	for i := 0; i < 4 && target("away").State != "succeeded"; i++ {
+		tick()
+	}
+	if got := target("away"); got.State != "succeeded" || !slices.Contains(posts, "away.example") {
+		t.Fatalf("the server was not updated once it answered: %+v %v", got, posts)
 	}
 }

@@ -82,6 +82,11 @@ const (
 	updateQueueWaits  = "Waits for %s to finish updating"
 	updateQueueFailed = "Waits for %s, whose update failed; retry the update after fixing it"
 	updateQueueLast   = "; the control panel's host updates last"
+	// updateUnreachable marks a remote server whose agent did not answer:
+	// it has not received the release, so it says nothing about the
+	// release, and the other servers, the control panel's host last, update
+	// without it. It is asked again on every tick.
+	updateUnreachable = "Agent unreachable; asked again every minute. The other servers update without it"
 	// updateSkippedMessage is shown on a server left out of a signed rollout.
 	updateSkippedMessage = "Left out of this update: its agent was installed from a different build and cannot verify this distribution's signed updates. Install this distribution's agent bundle on the server once; the other servers were not held back"
 )
@@ -96,7 +101,7 @@ func updateQueueMessage(message string) bool {
 func annotateUpdateQueue(targets, old []UpdateTarget, now time.Time) {
 	head := -1
 	for i, t := range targets {
-		if t.State != "succeeded" && t.State != "skipped" {
+		if t.State != "succeeded" && t.State != "skipped" && !(t.State == "waiting" && t.Message == updateUnreachable) {
 			head = i
 			break
 		}
@@ -331,6 +336,15 @@ func (c *Control) updateTick(ctx context.Context) error {
 		}
 		var status agent.UpgradeStatus
 		if err := c.agentCall(r, t.ServerID, "GET", "/v1/upgrade", nil, &status); err != nil {
+			if !t.Local && t.State == "waiting" {
+				// An offline server must not hold the others, nor the control
+				// panel's host, behind it: nothing was sent to it.
+				t.Message = updateUnreachable
+				if err := c.saveUpdateSettings(v); err != nil {
+					return err
+				}
+				continue
+			}
 			t.Message = "Agent unavailable; will retry"
 			return c.saveUpdateSettings(v)
 		}
