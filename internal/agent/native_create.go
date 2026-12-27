@@ -390,6 +390,16 @@ func nativeCreateEnvironment(req NativeCreateRequest, root, port string, grant N
 		values["DATABASE_URL"] = req.Data.ExternalDatabaseURL
 	}
 	maps.Copy(values, grant.Env)
+	if req.Runtime == "go" && values["LIDZA_MASTER_KEY"] == "" {
+		// A new identity gets its own key, as a container application does
+		// (master_key.go): Līdza seals credentials and keeps its generated
+		// secrets with it, and refuses to start in production without one.
+		key := make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			return nil, err
+		}
+		values["LIDZA_MASTER_KEY"] = hex.EncodeToString(key)
+	}
 	if req.Runtime == "rails" && values["SECRET_KEY_BASE"] == "" {
 		secret := make([]byte, 64)
 		if _, err := rand.Read(secret); err != nil {

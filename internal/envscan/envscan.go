@@ -56,7 +56,7 @@ var railsCredentialFiles = []string{"config/credentials/production.yml.enc", "co
 // Wanted reports whether a repository path is worth reading.
 func Wanted(p string) bool {
 	p = strings.Trim(path.Clean("/"+p), "/")
-	if slices.Contains(railsCredentialFiles, p) {
+	if slices.Contains(railsCredentialFiles, p) || p == "go.mod" {
 		return true
 	}
 	parts := strings.Split(p, "/")
@@ -89,6 +89,7 @@ var (
 	//   %i[primary_key salt].map { |name| ENV["APP_ENCRYPTION_#{name.upcase}"] }
 	rubyBuilt   = regexp.MustCompile(`"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_)#\{\s*[a-z_]+(?:\.to_s)?\.upcase\s*\}"`)
 	rubyWords   = regexp.MustCompile(`%[iw][\[({]([a-z0-9_\s]+)[\])}]`)
+	lidzaModule = regexp.MustCompile(`(?m)^\s*(require\s+)?github\.com/agim/lidza\s+v`)
 	rubyCreds   = regexp.MustCompile(`\bcredentials\s*(\.\s*[a-z_]+|\[)`)
 	jsDot       = regexp.MustCompile(`(?:process\.env|import\.meta\.env)\.([A-Z][A-Z0-9_]*)`)
 	jsIndex     = regexp.MustCompile(`process\.env\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]`)
@@ -158,6 +159,14 @@ func (s *Scanner) Add(p string, content []byte) {
 		return
 	}
 	if !Wanted(p) || len(content) > MaxFileSize {
+		return
+	}
+	if p == "go.mod" {
+		// A Līdza application refuses to start in production without its
+		// master key; the framework reads it, not the application's code.
+		if lidzaModule.Match(content) {
+			s.note("LIDZA_MASTER_KEY", p, true)
+		}
 		return
 	}
 	language := sourceExtensions[path.Ext(p)]

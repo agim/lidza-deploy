@@ -28,7 +28,9 @@ func (c *Control) nativeContainerGuard(pattern string, next http.HandlerFunc) ht
 			// Stop, start and restart work for every runtime (app_lifecycle.go).
 			// An added database is created by the agent for either runtime
 			// (database_add.go).
-			if pattern == "POST /api/control/apps/{id}/databases" || pattern == "DELETE /api/control/apps/{id}/webhook" || pattern == "DELETE /api/control/apps/{id}" || strings.HasSuffix(pattern, "/{id}/move") || strings.HasSuffix(pattern, "/{id}/move-plan") || appLifecyclePatterns[pattern] {
+			// The agent generates a missing key for a Go application it created
+			// and refuses every other native application (master_key.go).
+			if pattern == "POST /api/control/apps/{id}/master-key" || pattern == "POST /api/control/apps/{id}/databases" || pattern == "DELETE /api/control/apps/{id}/webhook" || pattern == "DELETE /api/control/apps/{id}" || strings.HasSuffix(pattern, "/{id}/move") || strings.HasSuffix(pattern, "/{id}/move-plan") || appLifecyclePatterns[pattern] {
 				next(w, r)
 				return
 			}

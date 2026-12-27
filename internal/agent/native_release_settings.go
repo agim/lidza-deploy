@@ -211,6 +211,11 @@ func (m *Manager) nativeReleaseSettings(settings *Settings, policy NativeRelease
 		settings.Toolchains = "managed"
 	}
 	settings.ApplyEffects = settingsSubject{Runtime: policy.Runtime, Native: true}.effects()
+	m.mu.Lock()
+	_, created := m.data.NativeCreated[settings.ID]
+	m.mu.Unlock()
+	// A Go application created here can get a key it lacks (master_key.go).
+	settings.MasterKeyGenerationSupported = created && policy.Runtime == "go"
 	settings.BackupBeforeDeploy = true
 	return nil
 }

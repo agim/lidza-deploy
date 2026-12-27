@@ -65,6 +65,30 @@ func Handler(m *Manager) http.Handler {
 	m.nativeRoutes(private)
 	private.HandleFunc("GET /v1/apps/{id}/migration-plan", m.migrationPlanRoute)
 	private.HandleFunc("POST /v1/apps/{id}/master-key", func(w http.ResponseWriter, r *http.Request) {
+		m.mu.Lock()
+		_, native := m.data.NativeApps[r.PathValue("id")]
+		m.mu.Unlock()
+		if native {
+			apply, err := m.generateNativeMasterKey(r.PathValue("id"))
+			if err != nil {
+				Fail(w, 409, err)
+				return
+			}
+			settings, err := m.nativeSettings(r.PathValue("id"))
+			if err != nil {
+				Fail(w, 409, err)
+				return
+			}
+			for _, entry := range settings.Environment {
+				if entry.Key == "LIDZA_MASTER_KEY" {
+					w.Header().Set("Cache-Control", "no-store")
+					JSON(w, 200, MasterKeyGenerated{EnvironmentEntry: entry, Apply: apply})
+					return
+				}
+			}
+			Fail(w, 500, errors.New("generated key metadata unavailable"))
+			return
+		}
 		apply, err := m.GenerateMasterKeyApply(r.PathValue("id"))
 		if err != nil {
 			Fail(w, 409, err)

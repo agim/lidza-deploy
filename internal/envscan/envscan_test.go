@@ -150,3 +150,23 @@ end
 		t.Errorf("unexpected variables: %+v", vars)
 	}
 }
+
+// A Līdza application's master key is read by the framework, so the scan
+// takes it from the module's requirements.
+func TestScanNamesTheMasterKeyOfALidzaApplication(t *testing.T) {
+	var lidza Scanner
+	lidza.Add("go.mod", []byte("module example.com/towers\n\ngo 1.25\n\nrequire (\n\tgithub.com/agim/lidza v0.1.139\n\tgolang.org/x/text v0.20.0\n)\n"))
+	if v := find(lidza.Variables(), "LIDZA_MASTER_KEY"); v == nil || !v.Needed || v.Files[0] != "go.mod" {
+		t.Fatalf("LIDZA_MASTER_KEY: %+v", v)
+	}
+	var single Scanner
+	single.Add("go.mod", []byte("module x\nrequire github.com/agim/lidza v0.1.139\n"))
+	if find(single.Variables(), "LIDZA_MASTER_KEY") == nil {
+		t.Fatal("a one-line require was missed")
+	}
+	var other Scanner
+	other.Add("go.mod", []byte("module x\nrequire github.com/agim/lidza-deploy v0.2.150\n"))
+	if len(other.Variables()) != 0 {
+		t.Fatalf("another module was taken for Līdza: %+v", other.Variables())
+	}
+}

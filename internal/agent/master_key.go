@@ -75,3 +75,75 @@ type MasterKeyGenerated struct {
 	EnvironmentEntry
 	Apply SettingsApplyResult `json:"apply"`
 }
+
+// generateNativeMasterKey gives a Go application created here that has no
+// LIDZA_MASTER_KEY its own, then restarts it with the key. It is the
+// explicit operator action for applications created before keys were
+// generated at creation; an existing key is never replaced.
+func (m *Manager) generateNativeMasterKey(id string) (SettingsApplyResult, error) {
+	a, err := m.nativeApp(id)
+	if err != nil {
+		return SettingsApplyResult{}, err
+	}
+	_, policy, err := m.nativeReleasePolicy(id)
+	if err != nil {
+		return SettingsApplyResult{}, err
+	}
+	m.mu.Lock()
+	_, created := m.data.NativeCreated[id]
+	m.mu.Unlock()
+	if !created || policy.Runtime != "go" {
+		return SettingsApplyResult{}, errors.New("a master key is generated only for Go applications created here; import an existing application's own key in Environment")
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return SettingsApplyResult{}, errors.New("could not generate application master key")
+	}
+	value := hex.EncodeToString(key)
+	m.mu.Lock()
+	if m.nativeOperations[id] || m.busy(id) || m.upgradePending() {
+		m.mu.Unlock()
+		return SettingsApplyResult{}, errors.New("wait for the active application operation before generating a master key")
+	}
+	if m.nativeOperations == nil {
+		m.nativeOperations = map[string]bool{}
+	}
+	m.nativeOperations[id] = true
+	m.mu.Unlock()
+	release := func() {
+		m.mu.Lock()
+		delete(m.nativeOperations, id)
+		m.mu.Unlock()
+	}
+	values, err := nativeReleaseEnvValues(policy)
+	if err != nil {
+		release()
+		return SettingsApplyResult{}, err
+	}
+	if values["LIDZA_MASTER_KEY"] != "" {
+		release()
+		return SettingsApplyResult{}, errors.New("application already has a master key; generation will not replace it")
+	}
+	if err := rewriteNativeReleaseEnvFiles(policy.EnvFiles, map[string]*string{"LIDZA_MASTER_KEY": &value}); err != nil {
+		release()
+		return SettingsApplyResult{}, err
+	}
+	m.mu.Lock()
+	settings := m.data.NativeSettings[id]
+	settings.Kinds = maps.Clone(settings.Kinds)
+	if settings.Kinds == nil {
+		settings.Kinds = map[string]string{}
+	}
+	settings.Kinds["LIDZA_MASTER_KEY"] = EnvironmentCredential
+	if m.data.NativeSettings == nil {
+		m.data.NativeSettings = map[string]NativeSettingsOverride{}
+	}
+	m.data.NativeSettings[id] = settings
+	err = m.save()
+	m.mu.Unlock()
+	release()
+	if err != nil {
+		return SettingsApplyResult{}, err
+	}
+	return m.applyNativeSettings(a.ID, settingsSubject{Runtime: policy.Runtime, Native: true}, []string{"env:LIDZA_MASTER_KEY"}), nil
+}
